@@ -170,6 +170,7 @@ export function HomePage() {
             groupOf={groupOf}
             showPrivacy={canViewPrivate}
             editing={editing}
+            canConfigure={isAdmin}
             favorites={favorites}
             canReorder={!view.query && section.kind === "group"}
             isFirstGroup={section.group?.id === firstGroupId}

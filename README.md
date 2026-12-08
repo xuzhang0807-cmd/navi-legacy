@@ -26,7 +26,7 @@ pnpm test
 
 - 访客：只看到公开分类里的公开站点，由服务端过滤。
 - 成员（`navi:use`）：看到公开及私密分类与站点（只读，不含站长备注与收藏），头像菜单可切到「以访客身份预览」。
-- 站长（`navi:manage`）：在成员基础上查看备注、收藏并启用编辑模式，可点卡片在右侧抽屉里修改、拖动或用方向键排序、收藏、增删分类。
+- 站长（`navi:manage`）：在成员基础上查看备注、收藏并启用编辑模式。私密内容带虚线框和锁标记。卡片右上角的齿轮在悬停时出现，触屏常显。点击齿轮可打开「网站设置」弹窗，修改名称、链接、图标、描述、备注、分类和可见范围，也可删除站点。页头「编辑」进入编辑模式后，可点卡片打开同一弹窗、拖动或用方向键排序、收藏、增删分类。访客预览会隐藏齿轮。
 - 站点图标可以按网址自动获取、填图片地址或短文字、上传图片（≤256 KB），加载失败时显示名称首字。网址可省略 `https://`。
 - 亮色和暗色跟随系统，也可在页头切换。
 
@@ -76,6 +76,7 @@ curl --fail --silent --show-error \
 把注册响应中的 `client_id` 和 `client_secret` 写入 Navi 服务器的 `.env` 中的 `BLOG_OAUTH_CLIENT_ID` 与 `BLOG_OAUTH_CLIENT_SECRET`。设置 `BLOG_OAUTH_ISSUER=https://zxublog.com`、`BLOG_OAUTH_INTERNAL_URL=http://xublog:3100`，以及 `PUBLIC_ORIGIN=https://dh.kazerush.xyz`。浏览器访问公开授权页，Navi 容器通过共享网络向 `xublog` 换令牌、复核身份和撤销授权。妥善保存客户端密钥与随机 `AUTH_SECRET`，清理临时注册响应。
 
 - **Scope 策略**：常规登录（`/api/v1/auth/blog/start`）只申请 `navi:use`，登录后可查看私密导航（只读）；需要编辑时再点「启用编辑」（`/api/v1/auth/blog/start?scope=manage`）申请 `navi:use navi:manage`。博客在请求包含账号未持有的 scope 时会拒绝整次授权，因此分两步申请可保证仅持有 `navi:use` 的成员顺利登录。
+- 为博客成员开放编辑时，同时授予「使用导航」和「管理导航」。旧版只授予「管理导航」的成员需要补授「使用导航」，才能通过常规登录进入新版。
 - **退出登录**：在 Navi 点「退出登录」会先结束 Navi 会话并撤销当前 OAuth 授权，随后提供「同时退出 Xublog」链接（`<BLOG_OAUTH_ISSUER>/logout?return_to=<PUBLIC_ORIGIN>`）。
 - **紧急密码备用开关**：`AUTH_PASSWORD_LOGIN` 默认为 `false`（关闭），且正常 UI 永不渲染密码表单。仅在紧急运维需要直接调用 `POST /api/v1/auth/login` 时才临时设置 `AUTH_PASSWORD_LOGIN=true` 并填写 `AUTH_USERNAME` 和 `AUTH_PASSWORD`。升级旧数据库时，即使关闭密码登录，首次启动仍可用 `AUTH_USERNAME` 指定原站长用户名以迁移收藏。
 

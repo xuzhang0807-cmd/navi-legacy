@@ -58,7 +58,10 @@
   .site-header-inner { gap: 14px; height: 54px; }
   .site-nav { gap: 12px; font-size: 13px; }
   .site-nav-link.is-external { display: none; }
-  .site-action-label { display: none; }
+  .site-action-label {
+    position: absolute; width: 1px; height: 1px;
+    overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
   .site-actions .btn { width: 36px; padding: 0; }
 }
 @media (max-width: 380px) {

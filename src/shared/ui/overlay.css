@@ -11,6 +11,7 @@
   border: 1px solid var(--border); border-radius: var(--radius-panel);
   background: var(--card); box-shadow: 0 30px 80px -30px var(--shadow);
 }
+.overlay.is-lg .overlay-panel { width: min(560px, 100%); }
 .overlay.is-drawer { place-items: stretch end; padding: 0; }
 .overlay.is-drawer .overlay-panel {
   width: min(440px, 100%); height: 100%; max-height: none;
@@ -28,6 +29,7 @@
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 12px 20px 16px; border-top: 1px solid var(--border); background: var(--card);
 }
+.overlay.is-lg .overlay-foot { flex-wrap: wrap; }
 .overlay-foot-actions { display: flex; gap: 8px; margin-left: auto; }
 
 @media (max-width: 600px) {
@@ -37,6 +39,10 @@
     border-width: 1px 0 0; border-radius: var(--radius-panel) var(--radius-panel) 0 0;
     animation-name: sheet-in;
   }
+}
+
+@media (max-width: 380px) {
+  .overlay.is-lg .overlay-foot { flex-direction: column; align-items: flex-start; }
 }
 
 @keyframes overlay-fade { from { opacity: 0; } }

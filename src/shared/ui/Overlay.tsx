@@ -5,6 +5,8 @@ import "./overlay.css";
 type OverlayProps = {
   /** dialog 居中弹窗；drawer 右侧抽屉（窄屏变为底部面板） */
   variant?: "dialog" | "drawer";
+  /** 弹窗宽度：md 480px（默认），lg 560px */
+  size?: "md" | "lg";
   title: string;
   description?: string;
   onClose: () => void;
@@ -17,7 +19,7 @@ type OverlayProps = {
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /** 带焦点管理的弹层：打开时聚焦首个控件，Tab 不会跑出面板，Esc 和点击遮罩关闭。 */
-export function Overlay({ variant = "dialog", title, description, onClose, children, footer, onSubmit }: OverlayProps) {
+export function Overlay({ variant = "dialog", size = "md", title, description, onClose, children, footer, onSubmit }: OverlayProps) {
   const panelRef = useRef<HTMLDivElement & HTMLFormElement>(null);
   const titleId = useId();
   const closeRef = useRef(onClose);
@@ -64,7 +66,7 @@ export function Overlay({ variant = "dialog", title, description, onClose, child
   );
 
   return (
-    <div className={`overlay is-${variant}`} onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <div className={`overlay is-${variant} is-${size}`} onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       {onSubmit ? (
         <form ref={panelRef} className="overlay-panel" role="dialog" aria-modal="true" aria-labelledby={titleId} noValidate
           onSubmit={(event) => { event.preventDefault(); onSubmit(); }}>

@@ -70,7 +70,7 @@ export function GroupEditor({ group, onClose, onDone, onUnauthorized }: GroupEdi
             <Globe /><strong>公开</strong><small>公开站点对访客可见</small>
           </button>
           <button type="button" role="radio" aria-checked={!isPublic} onClick={() => setIsPublic(false)}>
-            <Lock /><strong>私密</strong><small>整组只有站长可见</small>
+            <Lock /><strong>私密</strong><small>有 Navi 使用权限的用户登录后可见</small>
           </button>
         </div>
       </div>

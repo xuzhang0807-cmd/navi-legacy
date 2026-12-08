@@ -1,5 +1,5 @@
 import type { HTMLAttributes, KeyboardEvent } from "react";
-import { GripVertical, Lock, Star } from "lucide-react";
+import { GripVertical, Lock, Settings, Star } from "lucide-react";
 import { SiteIcon } from "./SiteIcon";
 import type { NavSite } from "./types";
 
@@ -15,6 +15,8 @@ type NavCardProps = {
   dragState?: "dragging" | "over" | null;
   dragProps?: HTMLAttributes<HTMLDivElement> & { draggable?: boolean };
   onEdit?: () => void;
+  /** 站长才传：卡片右上角的齿轮，打开网站设置 */
+  onSettings?: () => void;
   onToggleFavorite?: () => void;
   /** 方向键调整顺序；不能排序时不传 */
   onMove?: (delta: number) => void;
@@ -28,9 +30,10 @@ function displayHost(url: string): string {
  * 导航卡片。规格与博客首页 .fh-navi-card 一致（见 docs/architecture.md 第 6 节）：
  * 图标 + 名称一行，介绍最多两行。
  */
-export function NavCard({ site, isPrivate, showPrivacy, editing = false, favorite = false, preview = false, dragState = null, dragProps, onEdit, onToggleFavorite, onMove }: NavCardProps) {
+export function NavCard({ site, isPrivate, showPrivacy, editing = false, favorite = false, preview = false, dragState = null, dragProps, onEdit, onSettings, onToggleFavorite, onMove }: NavCardProps) {
   const name = site.name.trim() || "网站名称";
-  const classes = ["nav-card", showPrivacy && isPrivate && "is-private", editing && "is-editing", dragState && `is-${dragState}`].filter(Boolean).join(" ");
+  const showGear = Boolean(onSettings) && !editing && !preview;
+  const classes = ["nav-card", showPrivacy && isPrivate && "is-private", editing && "is-editing", showGear && "has-gear", dragState && `is-${dragState}`].filter(Boolean).join(" ");
 
   function onGripKey(event: KeyboardEvent<HTMLButtonElement>) {
     if (!onMove) return;
@@ -49,6 +52,11 @@ export function NavCard({ site, isPrivate, showPrivacy, editing = false, favorit
         {showPrivacy && isPrivate && <span className="nav-card-lock" title="私密：仅登录后可见"><Lock /><span>私密</span></span>}
       </div>
       {site.description && <p className="nav-card-note">{site.description}</p>}
+      {showGear && (
+        <button type="button" className="nav-card-gear" aria-label={`设置 ${name}`} title="网站设置" onClick={onSettings}>
+          <Settings />
+        </button>
+      )}
       {editing && !preview && (
         <div className="nav-card-tools">
           {onMove && (

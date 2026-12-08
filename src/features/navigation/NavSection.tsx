@@ -10,6 +10,8 @@ type NavSectionProps = {
   groupOf: (site: NavSite) => NavGroup | undefined;
   showPrivacy: boolean;
   editing: boolean;
+  /** 站长：卡片显示设置齿轮 */
+  canConfigure: boolean;
   favorites: Set<number>;
   /** 搜索中或收藏区块不能排序 */
   canReorder: boolean;
@@ -23,7 +25,7 @@ type NavSectionProps = {
   onReorder: (groupId: number, ids: number[]) => void;
 };
 
-export function NavSection({ section, groupOf, showPrivacy, editing, favorites, canReorder, isFirstGroup, isLastGroup, onEditSite, onAddSite, onEditGroup, onMoveGroup, onToggleFavorite, onReorder }: NavSectionProps) {
+export function NavSection({ section, groupOf, showPrivacy, editing, canConfigure, favorites, canReorder, isFirstGroup, isLastGroup, onEditSite, onAddSite, onEditGroup, onMoveGroup, onToggleFavorite, onReorder }: NavSectionProps) {
   const [dragId, setDragId] = useState<number | null>(null);
   const [overId, setOverId] = useState<number | null>(null);
   const group = section.group;
@@ -93,6 +95,7 @@ export function NavSection({ section, groupOf, showPrivacy, editing, favorites, 
                 dragState={dragId === site.id ? "dragging" : overId === site.id ? "over" : null}
                 dragProps={dragProps(site)}
                 onEdit={() => onEditSite(site)}
+                onSettings={canConfigure ? () => onEditSite(site) : undefined}
                 onToggleFavorite={() => onToggleFavorite(site.id)}
                 onMove={sortable ? (delta) => reorder(site.id, index + delta) : undefined}
               />
