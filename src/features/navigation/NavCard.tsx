@@ -1,4 +1,4 @@
-import type { HTMLAttributes, KeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, type CSSProperties, type HTMLAttributes, type KeyboardEvent, type PointerEvent } from "react";
 import { GripVertical, Lock, Settings, Star } from "lucide-react";
 import { SiteIcon } from "./SiteIcon";
 import type { NavSite } from "./types";
@@ -26,14 +26,54 @@ function displayHost(url: string): string {
   try { return new URL(url).host; } catch { return url; }
 }
 
+function cardHue(seed: string): number {
+  let hash = 0;
+  for (const ch of seed) hash = (hash * 31 + ch.codePointAt(0)!) % 360;
+  return hash;
+}
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
 /**
- * 导航卡片。规格与博客首页 .fh-navi-card 一致（见 docs/architecture.md 第 6 节）：
- * 图标 + 名称一行，介绍最多两行。
+ * 导航卡片：磨砂玻璃层次 + 指针跟随 3D 透视倾斜 + 光学色差边缘与高光。
  */
 export function NavCard({ site, isPrivate, showPrivacy, editing = false, favorite = false, preview = false, dragState = null, dragProps, onEdit, onSettings, onToggleFavorite, onMove }: NavCardProps) {
+  const cardRef = useRef<HTMLDivElement>(null);
+  const rafRef = useRef<number | null>(null);
   const name = site.name.trim() || "网站名称";
   const showGear = Boolean(onSettings) && !editing && !preview;
-  const classes = ["nav-card", showPrivacy && isPrivate && "is-private", editing && "is-editing", showGear && "has-gear", dragState && `is-${dragState}`].filter(Boolean).join(" ");
+  const interactiveTilt = !editing && !preview;
+  const classes = [
+    "nav-card",
+    interactiveTilt && "is-tiltable",
+    showPrivacy && isPrivate && "is-private",
+    editing && "is-editing",
+    showGear && "has-gear",
+    dragState && `is-${dragState}`,
+  ].filter(Boolean).join(" ");
+
+  const resetTilt = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    const node = cardRef.current;
+    if (!node) return;
+    delete node.dataset.tilting;
+    node.style.removeProperty("--rx");
+    node.style.removeProperty("--ry");
+    node.style.removeProperty("--mx");
+    node.style.removeProperty("--my");
+    node.style.removeProperty("--dx");
+    node.style.removeProperty("--dy");
+  }, []);
+
+  useEffect(() => {
+    if (!interactiveTilt) resetTilt();
+    return () => resetTilt();
+  }, [interactiveTilt, resetTilt]);
 
   function onGripKey(event: KeyboardEvent<HTMLButtonElement>) {
     if (!onMove) return;
@@ -41,8 +81,45 @@ export function NavCard({ site, isPrivate, showPrivacy, editing = false, favorit
     if (delta) { event.preventDefault(); onMove(delta); }
   }
 
+  function handlePointerMove(event: PointerEvent<HTMLDivElement>) {
+    if (!interactiveTilt || event.pointerType !== "mouse" || prefersReducedMotion()) return;
+    const clientX = event.clientX;
+    const clientY = event.clientY;
+    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = null;
+      const node = cardRef.current;
+      if (!node) return;
+      const rect = node.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const px = (clientX - rect.left) / rect.width;
+      const py = (clientY - rect.top) / rect.height;
+      const nx = Math.max(-0.5, Math.min(0.5, px - 0.5));
+      const ny = Math.max(-0.5, Math.min(0.5, py - 0.5));
+      node.style.setProperty("--rx", `${(-ny * 14).toFixed(2)}deg`);
+      node.style.setProperty("--ry", `${(nx * 16).toFixed(2)}deg`);
+      node.style.setProperty("--mx", `${(px * 100).toFixed(1)}%`);
+      node.style.setProperty("--my", `${(py * 100).toFixed(1)}%`);
+      node.style.setProperty("--dx", `${(nx * 5).toFixed(2)}px`);
+      node.style.setProperty("--dy", `${(ny * 5).toFixed(2)}px`);
+      node.dataset.tilting = "true";
+    });
+  }
+
+  const cardStyle = { "--card-h": cardHue(name) } as CSSProperties;
+
   return (
-    <div className={classes} {...dragProps}>
+    <div
+      ref={cardRef}
+      className={classes}
+      style={cardStyle}
+      onPointerMove={interactiveTilt ? handlePointerMove : undefined}
+      onPointerLeave={interactiveTilt ? resetTilt : undefined}
+      onPointerCancel={interactiveTilt ? resetTilt : undefined}
+      {...dragProps}
+    >
+      <span className="nav-card-chroma" aria-hidden="true" />
+      <span className="nav-card-glare" aria-hidden="true" />
       {!preview && (editing
         ? <button className="nav-card-hit" type="button" aria-label={`编辑 ${name}`} onClick={onEdit} />
         : <a className="nav-card-hit" href={site.url} target="_blank" rel="noopener noreferrer" aria-label={`${name}（${displayHost(site.url)}）`} title={site.description || displayHost(site.url)} />)}

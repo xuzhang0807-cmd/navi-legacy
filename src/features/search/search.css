@@ -1,0 +1,296 @@
+/* ---------- 搜索主舞台：居中特色海报 + 紧凑胶囊搜索框 + 底部悬浮引擎切换条 ---------- */
+.search-form {
+  display: grid; justify-items: center; gap: 16px; min-width: 0;
+}
+
+/* ---------- 1. 居中特色引擎海报 ---------- */
+.engine-poster-stage {
+  display: grid; place-items: center; min-height: 90px; width: 100%;
+  perspective: 900px;
+}
+
+.engine-poster {
+  position: relative; display: grid; justify-items: center; gap: 8px;
+  padding: 6px 24px 4px;
+  animation: poster-swap .42s cubic-bezier(.22, 1, .36, 1) both;
+}
+
+@keyframes poster-swap {
+  0% { opacity: 0; transform: translateY(10px) scale(.92) rotateX(12deg); filter: blur(4px); }
+  100% { opacity: 1; transform: translateY(0) scale(1) rotateX(0deg); filter: blur(0); }
+}
+
+.engine-poster-aura {
+  position: absolute; inset: -14px -26px; z-index: 0; border-radius: 999px; pointer-events: none;
+  background: radial-gradient(
+    ellipse at 50% 48%,
+    color-mix(in srgb, var(--engine-glow-a) 34%, transparent) 0%,
+    color-mix(in srgb, var(--engine-glow-b) 18%, transparent) 44%,
+    transparent 74%
+  );
+  filter: blur(22px);
+  opacity: .85;
+  animation: poster-aura-breathe 6s ease-in-out infinite;
+}
+@keyframes poster-aura-breathe {
+  0%, 100% { transform: scale(1); opacity: .78; }
+  50% { transform: scale(1.06); opacity: .96; }
+}
+
+.engine-poster-lockup {
+  position: relative; z-index: 1;
+  display: inline-flex; align-items: center; justify-content: center; gap: 12px;
+  transition: transform .3s cubic-bezier(.22, 1, .36, 1);
+}
+.engine-poster:hover .engine-poster-lockup { transform: translateY(-2px) scale(1.02); }
+
+.engine-poster-emblem {
+  display: grid; place-items: center; width: 46px; height: 46px; border-radius: 15px;
+  background: color-mix(in srgb, var(--card-solid) 86%, transparent);
+  backdrop-filter: blur(16px) saturate(180%);
+  -webkit-backdrop-filter: blur(16px) saturate(180%);
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / .7),
+    0 12px 26px -10px color-mix(in srgb, var(--engine-accent) 62%, rgb(0 0 0 / .45));
+}
+.engine-poster-emblem-svg { width: 28px; height: 28px; display: block; }
+
+.engine-poster-wordmark {
+  display: inline-flex; align-items: baseline; line-height: 1; user-select: none;
+  font-family: var(--font-sans); letter-spacing: -.035em;
+  filter: drop-shadow(0 4px 18px rgb(5 9 22 / .52)) drop-shadow(0 1px 3px rgb(5 9 22 / .45));
+}
+.site-shell:not(.has-bg) .engine-poster-wordmark {
+  filter: drop-shadow(0 4px 14px rgb(18 28 56 / .14));
+}
+
+/* Google 四色艺术字标 */
+.engine-wordmark-google {
+  font-size: clamp(40px, 6.2vw, 54px); font-weight: 700;
+  -webkit-text-stroke: 0.6px rgb(255 255 255 / .34);
+}
+.engine-wordmark-google .g-b { color: #4285F4; }
+.engine-wordmark-google .g-r { color: #EA4335; }
+.engine-wordmark-google .g-y { color: #FBBC05; }
+.engine-wordmark-google .g-g { color: #34A853; }
+
+/* Microsoft Bing 极光渐变字标 */
+.engine-wordmark-bing {
+  gap: 8px; align-items: baseline;
+}
+.engine-wordmark-bing .bing-prefix {
+  font-size: clamp(18px, 2.5vw, 22px); font-weight: 600; letter-spacing: -.01em;
+  color: #ffffff;
+  text-shadow: 0 2px 10px rgb(5 9 22 / .55);
+}
+.site-shell:not(.has-bg) .engine-wordmark-bing .bing-prefix { color: var(--muted); text-shadow: none; }
+.engine-wordmark-bing .bing-main {
+  font-size: clamp(36px, 5.5vw, 46px); font-weight: 800;
+  background: linear-gradient(125deg, #7DD3FC 0%, #38BDF8 45%, #2DD4BF 100%);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.site-shell:not(.has-bg) .engine-wordmark-bing .bing-main {
+  background: linear-gradient(125deg, #0284C7 0%, #0EA5E9 52%, #0D9488 100%);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+
+/* DuckDuckGo 暖橙字标 */
+.engine-wordmark-ddg {
+  font-size: clamp(30px, 4.6vw, 40px); font-weight: 800;
+  color: #ffffff;
+  text-shadow: 0 2px 12px rgb(5 9 22 / .58);
+}
+.site-shell:not(.has-bg) .engine-wordmark-ddg { color: var(--fg); text-shadow: none; }
+.engine-wordmark-ddg span {
+  background: linear-gradient(125deg, #FF9E64 0%, #F97316 52%, #FACC15 100%);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+
+.engine-poster-sub {
+  position: relative; z-index: 1;
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 3px 11px; border-radius: 999px;
+  background: color-mix(in srgb, var(--card-solid) 74%, transparent);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(14px) saturate(165%);
+  -webkit-backdrop-filter: blur(14px) saturate(165%);
+  box-shadow: 0 6px 18px -10px rgb(6 10 24 / .36);
+  color: var(--fg); font-size: 11.5px; font-weight: 500; letter-spacing: .02em;
+}
+.engine-poster-dot {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: var(--engine-accent);
+  box-shadow: 0 0 8px var(--engine-accent);
+}
+
+/* ---------- 2. 精致紧凑搜索胶囊（聚焦自动舒展） ---------- */
+.search-field-shell {
+  position: relative; width: min(100%, 520px); border-radius: 999px; padding: 1.5px;
+  background: linear-gradient(
+    120deg,
+    color-mix(in srgb, var(--engine-glow-a) 55%, var(--glass-border)),
+    color-mix(in srgb, var(--engine-glow-b) 40%, var(--glass-border)),
+    color-mix(in srgb, var(--engine-glow-c) 52%, var(--glass-border))
+  );
+  background-size: 200% 200%;
+  box-shadow:
+    0 16px 38px -16px rgb(5 10 24 / .42),
+    0 6px 20px -10px color-mix(in srgb, var(--engine-accent) 44%, transparent);
+  transition:
+    width .36s cubic-bezier(.22, 1, .36, 1),
+    transform .28s cubic-bezier(.22, 1, .36, 1),
+    box-shadow .3s ease;
+}
+.search-field-shell::before {
+  content: ""; position: absolute; inset: -3px; z-index: -1; border-radius: 999px;
+  background: linear-gradient(120deg, var(--engine-glow-a), var(--engine-glow-b), var(--engine-glow-c));
+  opacity: .22; filter: blur(16px);
+  transition: opacity .3s ease, transform .3s ease;
+  pointer-events: none;
+}
+.search-field-shell:hover {
+  transform: translateY(-1px);
+  box-shadow:
+    0 20px 44px -16px rgb(5 10 24 / .48),
+    0 10px 26px -10px color-mix(in srgb, var(--engine-accent) 56%, transparent);
+}
+.search-field-shell:focus-within {
+  width: min(100%, 580px);
+  transform: translateY(-2px);
+  animation: search-rim-flow 4.5s ease infinite;
+  box-shadow:
+    0 24px 56px -16px rgb(5 10 24 / .58),
+    0 0 0 3px color-mix(in srgb, var(--engine-accent) 26%, transparent),
+    0 14px 36px -10px color-mix(in srgb, var(--engine-accent) 65%, transparent);
+}
+.search-field-shell:focus-within::before { opacity: .48; transform: scale(1.02); }
+
+@keyframes search-rim-flow {
+  0%, 100% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+}
+
+.search-field {
+  display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 5px 0 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--card-solid) 88%, transparent);
+  backdrop-filter: blur(24px) saturate(190%);
+  -webkit-backdrop-filter: blur(24px) saturate(190%);
+  box-shadow: inset 0 1px 0 var(--glass-border);
+  color: var(--muted);
+}
+
+.search-field-badge {
+  display: grid; place-items: center; flex: none; width: 34px; height: 34px; padding: 0;
+  border: 0; border-radius: 50%;
+  background: color-mix(in srgb, var(--engine-accent) 13%, var(--panel));
+  box-shadow: inset 0 1px 0 var(--glass-border);
+  transition: transform .22s cubic-bezier(.34, 1.56, .64, 1), background-color .2s ease;
+}
+.search-field-badge:hover { transform: scale(1.08); background: color-mix(in srgb, var(--engine-accent) 22%, var(--panel)); }
+.search-field-badge:active { transform: scale(.94); }
+.search-field-badge-inner {
+  display: grid; place-items: center;
+  animation: engine-badge-pop .32s cubic-bezier(.34, 1.56, .64, 1) both;
+}
+.search-field-logo { width: 18px; height: 18px; display: block; }
+@keyframes engine-badge-pop {
+  from { opacity: .2; transform: scale(.65) rotate(-18deg); }
+}
+
+.search-field input {
+  flex: 1; width: 0; min-width: 0; height: 100%; padding: 0;
+  border: 0; outline: 0; background: transparent; color: var(--fg); font-size: 15px; line-height: 1.3;
+}
+.search-field input::placeholder { color: var(--muted); opacity: .78; }
+.search-field input::-webkit-search-cancel-button { display: none; }
+.search-field kbd {
+  flex: none; padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px;
+  background: color-mix(in srgb, var(--panel) 78%, transparent);
+  color: var(--muted); font: 11px/1 var(--font-mono);
+}
+
+.search-submit {
+  position: relative; overflow: hidden;
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px; flex: none;
+  height: 38px; padding: 0 16px; border: 0; border-radius: 999px;
+  background: linear-gradient(135deg, var(--engine-glow-a), color-mix(in srgb, var(--engine-accent) 80%, #111827));
+  color: #ffffff; font-size: 13px; font-weight: 600;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / .3),
+    0 8px 18px -10px color-mix(in srgb, var(--engine-accent) 78%, transparent);
+  transition: transform .18s cubic-bezier(.22, 1, .36, 1), filter .18s ease, box-shadow .2s ease;
+}
+.search-submit::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(115deg, transparent 30%, rgb(255 255 255 / .3) 50%, transparent 70%);
+  transform: translateX(-120%); transition: transform .52s ease;
+}
+.search-submit:hover {
+  filter: brightness(1.07); transform: scale(1.03);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / .36),
+    0 12px 24px -10px color-mix(in srgb, var(--engine-accent) 88%, transparent);
+}
+.search-submit:hover::after { transform: translateX(120%); }
+.search-submit:active { transform: scale(.97); }
+.search-submit svg { width: 14px; height: 14px; transition: transform .2s ease; }
+.search-submit:hover svg { transform: translateX(2px); }
+
+/* ---------- 3. 紧凑居中引擎切换条 ---------- */
+.search-engines { margin: 0; padding: 0; border: 0; min-width: 0; }
+.search-engines-track {
+  position: relative; display: inline-flex; align-items: center; gap: 2px; padding: 3px;
+  border: 1px solid var(--glass-border); border-radius: 999px;
+  background: color-mix(in srgb, var(--card-solid) 72%, transparent);
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  box-shadow: inset 0 1px 0 var(--glass-border), 0 10px 24px -14px rgb(5 10 24 / .36);
+}
+
+.search-engine-pill {
+  position: absolute; top: 3px; left: 0; bottom: 3px; z-index: 0; border-radius: 999px;
+  background: var(--card-solid);
+  border: 1px solid color-mix(in srgb, var(--engine-accent) 36%, var(--glass-stroke));
+  box-shadow:
+    0 4px 12px -4px color-mix(in srgb, var(--engine-accent) 55%, transparent),
+    0 2px 6px -2px rgb(0 0 0 / .16);
+  transition: transform .34s cubic-bezier(.34, 1.38, .64, 1), width .3s cubic-bezier(.34, 1.38, .64, 1), border-color .25s ease, box-shadow .25s ease;
+  pointer-events: none;
+}
+
+.search-engine { position: relative; z-index: 1; display: inline-flex; cursor: pointer; }
+.search-engine-inner {
+  display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px;
+  border-radius: 999px; color: var(--muted); font-size: 12.5px; font-weight: 500; white-space: nowrap;
+  transition: color .2s ease;
+}
+.search-engine-logo {
+  width: 14px; height: 14px; flex: none;
+  filter: saturate(.65) opacity(.82);
+  transition: transform .3s cubic-bezier(.34, 1.56, .64, 1), filter .2s ease;
+}
+.search-engine:hover .search-engine-inner { color: var(--fg); }
+.search-engine:hover .search-engine-logo { filter: saturate(1) opacity(1); transform: scale(1.1); }
+.search-engine.is-active .search-engine-inner { color: var(--fg); font-weight: 600; }
+.search-engine.is-active .search-engine-logo {
+  filter: saturate(1.15) opacity(1);
+  transform: scale(1.12);
+}
+.search-engine input:focus-visible + .search-engine-inner { outline: 2px solid var(--engine-accent); outline-offset: 2px; }
+
+@media (hover: none) {
+  .search-field kbd { display: none; }
+}
+@media (max-width: 600px) {
+  .engine-poster-stage { min-height: 76px; }
+  .engine-poster-emblem { width: 38px; height: 38px; border-radius: 12px; }
+  .engine-poster-emblem-svg { width: 22px; height: 22px; }
+  .search-field-shell, .search-field-shell:focus-within { width: 100%; }
+  .search-field { gap: 8px; height: 46px; padding: 0 4px 0 6px; }
+  .search-field input { font-size: 15px; }
+  .search-submit { width: 38px; height: 38px; padding: 0; }
+  .search-submit-label { display: none; }
+  .search-engine-inner { padding: 0 10px; font-size: 12px; }
+}

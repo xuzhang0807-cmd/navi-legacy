@@ -1,0 +1,45 @@
+.home { padding-top: 28px; padding-bottom: 56px; }
+
+.home-edit-hint { margin-bottom: 20px; color: var(--accent-strong); font-size: 13px; }
+.site-shell.has-bg .home-edit-hint {
+  width: min(calc(100% - 2 * var(--gutter)), calc(var(--content-width) - 2 * var(--gutter)));
+  padding: 10px 16px; border: 1px solid var(--glass-border); border-radius: 12px;
+  background: color-mix(in srgb, var(--card-solid) 82%, transparent);
+  backdrop-filter: blur(18px) saturate(175%);
+  -webkit-backdrop-filter: blur(18px) saturate(175%);
+}
+.home-edit-hint::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 8px; border-radius: 50%; background: var(--accent); vertical-align: middle; }
+
+.home-layout { display: grid; grid-template-columns: 224px minmax(0, 1fr); gap: 32px; align-items: start; }
+.home-index { position: sticky; top: 24px; min-width: 0; }
+.home-sections { display: grid; gap: 36px; min-width: 0; }
+.home-result { color: var(--muted); font-size: 13px; margin-bottom: -24px; }
+.site-shell.has-bg .home-result {
+  justify-self: start; padding: 5px 12px; border-radius: 999px;
+  border: 1px solid var(--glass-border);
+  background: color-mix(in srgb, var(--card-solid) 82%, transparent);
+  backdrop-filter: blur(14px);
+}
+
+.home-add-group {
+  display: flex; align-items: center; justify-content: center; gap: 6px; height: 56px;
+  border: 1px dashed var(--border); border-radius: var(--radius-card); background: transparent; color: var(--muted); font-size: 13px;
+}
+.site-shell.has-bg .home-add-group {
+  border-color: var(--glass-border);
+  background: color-mix(in srgb, var(--card-solid) 78%, transparent);
+  color: var(--fg);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+.home-add-group svg { width: 16px; height: 16px; }
+.home-add-group:hover { border-color: var(--accent); color: var(--accent); }
+
+@media (max-width: 860px) {
+  .home { padding-top: 18px; }
+  .home-layout { grid-template-columns: 1fr; gap: 20px; }
+  .home-index { position: static; }
+  .home-sections { gap: 28px; }
+  .home-sections .nav-section-head h2 { font-size: 19px; }
+  .home-result { margin-bottom: -12px; }
+}

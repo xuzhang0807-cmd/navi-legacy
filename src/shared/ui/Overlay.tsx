@@ -36,8 +36,9 @@ export function Overlay({ variant = "dialog", size = "md", title, description, o
 
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") { event.preventDefault(); closeRef.current(); return; }
-      if (event.key !== "Tab" || !panel) return;
-      const items = [...panel.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((item) => item.offsetParent !== null);
+      const currentPanel = panelRef.current;
+      if (event.key !== "Tab" || !currentPanel) return;
+      const items = [...currentPanel.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((item) => item.offsetParent !== null);
       if (!items.length) return;
       const [head, tail] = [items[0], items[items.length - 1]];
       if (event.shiftKey && document.activeElement === head) { event.preventDefault(); tail.focus(); }

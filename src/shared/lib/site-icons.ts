@@ -10,8 +10,8 @@ export function normalizeWebsiteUrl(value: string): string {
   let url: URL;
   try { url = new URL(/^https?:\/\//i.test(input) ? input : `https://${input}`); }
   catch { throw new Error("请输入有效的网站地址，例如 example.com。"); }
-  if (!["http:", "https:"].includes(url.protocol) || !url.hostname || url.username || url.password || /\s/.test(input)) {
-    throw new Error("请输入有效的网站地址，不要包含账号、密码或空格。");
+  if (!["http:", "https:"].includes(url.protocol) || !url.hostname || url.username || url.password || /[\s\u0000-\u001f\u007f]/.test(input)) {
+    throw new Error("请输入有效的网站地址，不要包含账号、密码、空格或控制字符。");
   }
   return url.href;
 }
@@ -28,7 +28,12 @@ export function normalizeIconInput(value: string): string {
     if (rasterDataImage.test(input) && input.length <= 350_000) return input;
     throw new Error("图标请使用 PNG、JPEG、GIF、WebP、AVIF 或 ICO 图片，最大 256 KB。");
   }
-  if (input.startsWith("/") && !input.startsWith("//") && !/[\s\\]/.test(input)) return input;
+  if (input.startsWith("/") && !input.startsWith("//")) {
+    if (/[\s\\\u0000-\u001f\u007f]/.test(input)) {
+      throw new Error("图标本地路径无效，不能包含空格、反斜杠或控制字符。");
+    }
+    return input;
+  }
   if (/^https?:\/\//i.test(input) || input.startsWith("//") || /[./]/.test(input)) {
     return normalizeWebsiteUrl(input.startsWith("//") ? `https:${input}` : input);
   }

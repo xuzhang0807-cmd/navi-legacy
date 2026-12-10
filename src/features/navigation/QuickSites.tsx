@@ -1,0 +1,30 @@
+import { Link } from "react-router";
+import { NavCard } from "./NavCard";
+import type { QuickSites as QuickSitesData } from "./view";
+
+type QuickSitesProps = {
+  quick: QuickSitesData;
+  /** 站长视图显示私密标记 */
+  showPrivacy: boolean;
+  /** 站长才传：标题行右侧去目录页管理收藏的链接 */
+  manageTo?: string;
+};
+
+/** 搜索页的只读卡片区：直接复用 NavCard，卡片只用来打开网站，管理统一在目录页。 */
+export function QuickSites({ quick, showPrivacy, manageTo }: QuickSitesProps) {
+  const titleId = `quick-${quick.kind}-title`;
+  return (
+    <section className="nav-section is-favorites quick-sites" aria-labelledby={titleId}>
+      <header className="nav-section-head">
+        <h2 id={titleId}>{quick.title}</h2>
+        <span className="count">{quick.sites.length} 个站点</span>
+        {manageTo ? <Link className="quick-sites-manage" to={manageTo}>在导航页管理</Link> : null}
+      </header>
+      <div className="nav-grid">
+        {quick.sites.map(({ site, isPrivate }) => (
+          <NavCard key={site.id} site={site} isPrivate={isPrivate} showPrivacy={showPrivacy} />
+        ))}
+      </div>
+    </section>
+  );
+}

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { applyGroupOrder, applySiteOrder, buildNavigationView, moveId, normalizeQuery } from "../src/features/navigation/view.ts";
+import { COMMON_SITES_LIMIT, applyGroupOrder, applySiteOrder, buildNavigationView, buildQuickSites, legacyNavigationHash, moveId, normalizeQuery } from "../src/features/navigation/view.ts";
 
 const site = (id, groupId, name, extra = {}) => ({ id, groupId, name, url: `https://${name.toLowerCase()}.example/`, icon: null, description: "", isPublic: true, order: id, ...extra });
 
@@ -57,4 +57,37 @@ test("ordering helpers move ids and renumber orders", () => {
   const reordered = applySiteOrder(sample(), 1, [13, 11, 12]);
   assert.deepEqual(reordered.groups.find((group) => group.id === 1).sites.map((item) => [item.id, item.order]), [[13, 1], [11, 2], [12, 3]]);
   assert.deepEqual(applyGroupOrder(sample(), [3, 1, 2]).groups.map((group) => [group.id, group.order]), [[2, 3], [1, 2], [3, 1]]);
+});
+
+test("owner quick sites keep favorites order, mark private sites and skip deleted or repeated ids", () => {
+  const data = { ...sample(), favorites: [21, 99, 12, 21, 13] };
+  const quick = buildQuickSites(data, "owner");
+  assert.equal(quick.kind, "favorites");
+  assert.equal(quick.title, "收藏");
+  assert.deepEqual(quick.sites.map((item) => [item.site.id, item.isPrivate]), [[21, true], [12, false], [13, true]]);
+  assert.deepEqual(buildQuickSites({ ...sample(), favorites: [] }, "owner").sites, []);
+});
+
+test("public quick sites take the first 8 public sites in public groups by order, ignoring favorites", () => {
+  const many = Array.from({ length: 7 }, (_, index) => site(40 + index, 4, `Tool${index}`, { order: 7 - index }));
+  const data = {
+    ...sample(),
+    favorites: [21, 13],
+    groups: [...sample().groups, { id: 4, name: "工具", isPublic: true, order: 0, sites: many }],
+  };
+  const quick = buildQuickSites(data, "public");
+  assert.equal(COMMON_SITES_LIMIT, 8);
+  assert.equal(quick.kind, "common");
+  assert.equal(quick.title, "常用站点");
+  assert.deepEqual(quick.sites.map((item) => item.site.id), [46, 45, 44, 43, 42, 41, 40, 11]);
+  assert.ok(quick.sites.every((item) => !item.isPrivate));
+  const small = buildQuickSites(sample(), "public");
+  assert.deepEqual(small.sites.map((item) => item.site.name), ["GitHub", "Notion"]);
+  assert.deepEqual(buildQuickSites({ visibility: "public", favorites: [], groups: [] }, "public").sites, []);
+});
+
+test("only old directory anchors are treated as legacy navigation hashes", () => {
+  assert.equal(legacyNavigationHash("#favorites"), "#favorites");
+  assert.equal(legacyNavigationHash("#group-3"), "#group-3");
+  for (const hash of ["", "#", "#main", "#group-", "#group-0", "#group-3x", "#favorites-1"]) assert.equal(legacyNavigationHash(hash), null);
 });

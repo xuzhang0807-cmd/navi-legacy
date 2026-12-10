@@ -1,8 +1,9 @@
 import { useSession } from "@/features/auth/SessionProvider";
-import { SITE } from "@/shared/config/site";
+import { useSiteConfig } from "@/shared/config/SiteConfigProvider";
 
 export function SiteFooter() {
   const { isAdmin, canViewPrivate } = useSession();
+  const { siteConfig } = useSiteConfig();
   const mode = isAdmin
     ? "站长视图：包含私密内容"
     : canViewPrivate
@@ -11,7 +12,7 @@ export function SiteFooter() {
   return (
     <footer className="site-footer">
       <div className="site-container site-footer-inner">
-        <span>© {new Date().getFullYear()} {SITE.owner}</span>
+        <span>© {new Date().getFullYear()} {siteConfig.siteName}</span>
         <span>{mode}</span>
       </div>
     </footer>

@@ -116,3 +116,46 @@ export function applyGroupOrder(data: NavigationData, ids: number[]): Navigation
   const order = new Map(ids.map((id, index) => [id, index + 1]));
   return { ...data, groups: data.groups.map((group) => ({ ...group, order: order.get(group.id) ?? group.order })) };
 }
+
+/** 访客、成员和访客预览在搜索页看到的常用站点数量。 */
+export const COMMON_SITES_LIMIT = 8;
+
+export type QuickSite = { site: NavSite; isPrivate: boolean };
+export type QuickSites = { kind: "favorites" | "common"; title: string; sites: QuickSite[] };
+
+/**
+ * 搜索页卡片区。站长（owner）按 favorites 原顺序列出收藏，保留私密标记，跳过已删除的站点；
+ * 其他身份（public）按分类、站点顺序取前 8 个「分类公开且站点公开」的站点，与收藏无关。
+ */
+export function buildQuickSites(data: NavigationData, mode: "owner" | "public"): QuickSites {
+  const sites: QuickSite[] = [];
+  if (mode === "public") {
+    for (const group of [...data.groups].sort(byOrder)) {
+      if (!group.isPublic) continue;
+      for (const site of [...group.sites].sort(byOrder)) {
+        if (!site.isPublic) continue;
+        sites.push({ site, isPrivate: false });
+        if (sites.length === COMMON_SITES_LIMIT) return { kind: "common", title: "常用站点", sites };
+      }
+    }
+    return { kind: "common", title: "常用站点", sites };
+  }
+  const groupById = new Map(data.groups.map((group) => [group.id, group]));
+  const siteById = new Map(data.groups.flatMap((group) => group.sites.map((site) => [site.id, site] as const)));
+  const seen = new Set<number>();
+  for (const id of data.favorites) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const site = siteById.get(id);
+    const group = site && groupById.get(site.groupId);
+    if (site && group) sites.push({ site, isPrivate: isPrivateSite(site, group) });
+  }
+  return { kind: "favorites", title: "收藏", sites };
+}
+
+const LEGACY_HASH = /^#(favorites|group-[1-9]\d*)$/;
+
+/** 旧首页的目录锚点（#favorites、#group-N）现在属于 /navigation；其他 hash 返回 null。 */
+export function legacyNavigationHash(hash: string): string | null {
+  return LEGACY_HASH.test(hash) ? hash : null;
+}

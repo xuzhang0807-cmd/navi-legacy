@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { HomePage } from "@/pages/home/HomePage";
+import { NavigationPage } from "@/pages/navigation/NavigationPage";
+import { RootRoute, SearchRedirect } from "./redirects";
 
 /**
  * 页面路由表。新增模块：加一项，再在 src/pages/<名称>/ 写页面。
@@ -15,8 +16,13 @@ export type AppRoute = {
   element?: ReactNode;
 };
 
+/** 分类目录、编辑与收藏管理所在的页面 */
+export const NAVIGATION_PATH = "/navigation";
+
 export const APP_ROUTES: AppRoute[] = [
-  { path: "/", label: "导航", status: "live", inHeader: true, element: <HomePage /> },
+  { path: "/", label: "搜索", status: "live", inHeader: true, element: <RootRoute /> },
+  { path: NAVIGATION_PATH, label: "导航", status: "live", inHeader: true, element: <NavigationPage /> },
   { path: "/news", label: "资讯", status: "planned", inHeader: true },
-  { path: "/search", label: "搜索", status: "planned", inHeader: false },
+  /** 旧的预留路径：跳到 / */
+  { path: "/search", label: "搜索", status: "live", inHeader: false, element: <SearchRedirect /> },
 ];

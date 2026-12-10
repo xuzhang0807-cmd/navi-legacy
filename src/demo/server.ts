@@ -5,12 +5,13 @@
 import type { Role, Session } from "@/features/auth/api";
 import type { NavGroup, NavSite, NavigationData } from "@/features/navigation/types";
 import { ApiError, type HttpMethod } from "@/shared/api/http";
-import { SITE } from "@/shared/config/site";
+import { DEFAULT_SITE_CONFIG, SITE, type SiteConfig } from "@/shared/config/site";
 import { DEMO_FAVORITES, createDemoGroups } from "./data";
 
 const state = {
   groups: createDemoGroups(),
   favorites: [...DEMO_FAVORITES],
+  siteConfig: { ...DEFAULT_SITE_CONFIG } as SiteConfig,
   session: null as { user: NonNullable<Session["user"]>; role: Exclude<Role, "guest">; blogRole?: "owner" | "member" } | null,
   nextId: 1000,
 };
@@ -82,10 +83,27 @@ export async function handleDemoRequest(method: HttpMethod, path: string, body: 
       return sessionBody();
     case "POST /auth/logout": state.session = null; return undefined;
     case "GET /navigation": return navigation();
+    case "GET /site-config": return { ...state.siteConfig };
   }
 
   requireAdmin();
   switch (route) {
+    case "PATCH /site-config": {
+      state.siteConfig = { ...state.siteConfig, ...(input as Partial<SiteConfig>) };
+      return { ...state.siteConfig };
+    }
+    case "GET /export": {
+      const groups = state.groups.map(({ sites: _sites, ...rest }) => rest);
+      const sites = state.groups.flatMap((group) => group.sites);
+      return { version: 2, exportDate: new Date().toISOString(), groups, sites, favorites: [...state.favorites] };
+    }
+    case "POST /import": {
+      const groups = Array.isArray(input.groups) ? (input.groups as Omit<NavGroup, "sites">[]) : [];
+      const sites = Array.isArray(input.sites) ? (input.sites as NavSite[]) : [];
+      state.groups = groups.map((group) => ({ ...group, sites: sites.filter((site) => site.groupId === group.id) }));
+      state.favorites = Array.isArray(input.favorites) ? (input.favorites as number[]) : [];
+      return { groups: groups.length, sites: sites.length };
+    }
     case "POST /groups": {
       const group: NavGroup = { id: ++state.nextId, name: String(input.name), isPublic: Boolean(input.isPublic), order: state.groups.length + 1, sites: [] };
       state.groups.push(group);

@@ -8,37 +8,45 @@ export type NavigationState =
   | { status: "error"; message: string }
   | { status: "ready"; data: NavigationData };
 
+type Entry = { key: string; state: NavigationState };
+
+const LOADING: NavigationState = { status: "loading" };
+
 /**
- * 读取导航数据。identityKey 变化（登录、退出）时先清空旧数据再重新加载，
- * 避免退出后屏幕上还留着私密内容。
+ * 读取导航数据。数据和加载它时的身份（identityKey）绑在一起：
+ * 登录、退出或升级权限后，渲染时立刻按「加载中」处理，不会在新身份下画出上一个身份的卡片。
  */
 export function useNavigation(identityKey: string) {
-  const [state, setState] = useState<NavigationState>({ status: "loading" });
+  const [entry, setEntry] = useState<Entry>({ key: "", state: LOADING });
+  const keyRef = useRef(identityKey);
   const seq = useRef(0);
 
   const load = useCallback(async (options: { silent?: boolean } = {}) => {
+    const key = keyRef.current;
     const id = ++seq.current;
-    if (!options.silent) setState({ status: "loading" });
+    if (!options.silent) setEntry({ key, state: LOADING });
     try {
       const data = await fetchNavigation();
-      if (id === seq.current) setState({ status: "ready", data });
+      if (id === seq.current) setEntry({ key, state: { status: "ready", data } });
     } catch (reason) {
       if (id !== seq.current) return;
       const message = errorMessage(reason, "导航暂时无法加载。");
-      setState((current) => (options.silent && current.status === "ready" ? current : { status: "error", message }));
+      setEntry((current) => (options.silent && current.key === key && current.state.status === "ready" ? current : { key, state: { status: "error", message } }));
       if (options.silent) throw reason;
     }
   }, []);
 
   useEffect(() => {
+    keyRef.current = identityKey;
     if (identityKey === "loading") return;
     void load();
   }, [identityKey, load]);
 
   /** 乐观更新：先改本地数据，接口失败时由调用方重新加载 */
   const update = useCallback((change: (data: NavigationData) => NavigationData) => {
-    setState((current) => (current.status === "ready" ? { status: "ready", data: change(current.data) } : current));
+    setEntry((current) => (current.state.status === "ready" ? { ...current, state: { status: "ready", data: change(current.state.data) } } : current));
   }, []);
 
+  const state = entry.key === identityKey ? entry.state : LOADING;
   return { state, reload: load, update };
 }

@@ -18,12 +18,13 @@
 src/                         前端（Vite root）
   main.tsx                   入口，只挂载 <App />
   app/                       应用骨架：Providers、路由表、站点外壳（页头、页脚）
-  pages/                     每个路由一个目录：home/、not-found/；以后 search/、news/
-  features/                  按业务拆分：navigation/（卡片、分类、编辑器）、auth/（会话、登录）
+  pages/                     每个路由一个目录：search/、navigation/、not-found/；以后 news/
+  features/                  按业务拆分：navigation/（卡片、分类、编辑器）、search/（引擎海报与搜索框）、auth/（会话、登录）
   shared/                    与业务无关的公共层
     api/                     fetch 封装、错误类型、演示模式适配
+    config/                  站点配置（SiteConfigProvider）与内置场景壁纸预设
     ui/                      按钮、抽屉、对话框、提示条等基础组件
-    theme/                   设计令牌（与博客 theme.css 同源）、基础样式、亮暗主题
+    theme/                   设计令牌、基础样式、亮暗与跟随系统主题
     lib/                     纯函数（网址、图标规范化等），可被 node --test 直接导入
   demo/                      仅 pnpm dev:demo 使用的浏览器内假后端与示例数据，生产构建不包含
   public/                    原样复制的静态资源
@@ -55,9 +56,11 @@ frontend/                    Vite 构建产物（随提交入库，Docker 内会
 
 | 路径 | 页面 | 状态 |
 |---|---|---|
-| `/` | 导航首页（刊物式：页头 + 简介 + 目录 + 分类区块） | 本期 |
-| `/search` | 搜索页 | 预留，页头显示「规划」标记，不可点击 |
-| `/news` | 资讯页 | 预留，同上 |
+| `/` | 搜索首页：网页搜索（Google 默认、Bing、DuckDuckGo）+ 站长收藏或公开常用站点 | 本期 |
+| `/navigation` | 导航目录（左侧目录与筛选 + 右侧分类卡片，编辑、排序、收藏都在这里） | 本期 |
+| `/search` | 保留参数和锚点跳到搜索，目录锚点直接跳到 `/navigation` | 兼容 |
+| `/#favorites`、`/#group-<id>` | 旧首页的目录锚点，跳到 `/navigation` 同一位置 | 兼容 |
+| `/news` | 资讯页 | 预留，页头显示「规划」标记，不可点击 |
 | 其他 | 404 页面 | 本期 |
 
 新增模块时：在 `src/app/routes.tsx` 的路由表加一项（路径、页头标签、是否启用），在 `src/pages/<名称>/` 新建页面。`/api/`、`/healthz`、`/assets/` 是保留前缀，页面路由不得使用。
@@ -143,12 +146,16 @@ frontend/                    Vite 构建产物（随提交入库，Docker 内会
 | PUT | `/api/v1/groups/:id/sites/order` | `{"ids":[...]}`，必须恰好是该分类的全部站点 id | 204 |
 | PUT | `/api/v1/favorites/:siteId` | — | 204，收藏 |
 | DELETE | `/api/v1/favorites/:siteId` | — | 204，取消收藏 |
+| PATCH | `/api/v1/site-config` | `{"siteName"?,"siteTitle"?,"siteDescription"?,"siteIcon"?,"blogUrl"?,"defaultTheme"?,"backgroundImage"?,"backgroundOpacity"?}` | 200，更新后的站点配置 |
 | GET | `/api/v1/export` | — | 200，完整备份 JSON（含私密数据与备注） |
 | POST | `/api/v1/import` | 备份 JSON | 200，`{"groups":n,"sites":n}`；整体替换，事务内完成 |
+
+注：公开读取接口 `GET /api/v1/site-config`（200，`Cache-Control: private, no-store`）无需登录即可访问，用于渲染站点名称、图标、默认主题与背景图。
 
 校验规则（前后端一致，前端只做提示，以服务端为准）：
 
 - 分类名 1–40 字符；站点名 1–60 字符；介绍 ≤180；备注 ≤500。
+- 站点配置存 SQLite `configs` 表（键 `site_config`）：`siteName` 1–40 字符、`siteTitle` 1–40 字符、`siteDescription` ≤180 字符、`siteIcon` 同图标规则（留空回退默认 `/favicon.svg`）、`blogUrl` 为 `http(s)://` 或 `null`、`defaultTheme` 为 `system|light|dark`、`backgroundImage` 为图片地址／站内路径／光栅 data URI（≤256 KiB）或 `null`、`backgroundOpacity` 为 `0`–`1` 数值（默认 `1`）。
 - 网址只接受 http / https，可省略协议（补 `https://`），不允许用户名密码。
 - 图标规则同 `src/shared/lib/site-icons.ts`；data URI 仅限 PNG/JPEG/GIF/WebP/AVIF/ICO，≤256 KiB。
 - 收藏属于站长本人（单一站长），不区分是密码登录还是博客登录。
@@ -231,7 +238,7 @@ Navi 端复核：
 
 - 响应：`{"visibility":"public|private","groups":[{"id","name","order_num","is_public","sites":[{"id","group_id","name","url","icon","description","order_num","is_public"}]}]}`，不含 `notes`，按排序返回。字段名保持 snake_case，是与博客 `app/lib/navigation-model.ts` 的稳定约定，不随 v1 改名。无效的凭据返回 401，响应为 `{"error":"无效的导航集成凭据"}`。
 - `BLOG_NAVIGATION_TOKEN` 只读，没有任何写入或管理权限；它与 OAuth 客户端密钥是两个独立的值。
-- 卡片规格（两边一致）：高 92px、内边距 12px、圆角 8px、1px 边框；第一行 24px 图标 + 14px/600 名称（单行省略），第二行 12px 介绍（最多两行）；悬停边框变强调色并上浮 3px。站长视图里私密卡片加虚线边框和锁标记。
+- 卡片规格（核心信息结构两边一致）：第一行图标 + 14px/600 名称（单行省略），第二行 12px 介绍（最多两行）；站长视图里私密卡片加虚线边框和锁标记。Navi 端采用磨砂玻璃质感、悬停 3D 倾斜与光学色差高光。
 
 ## 7. 部署（bero）
 

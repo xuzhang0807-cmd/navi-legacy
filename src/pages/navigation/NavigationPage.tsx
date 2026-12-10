@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation } from "react-router";
 import { Compass, FolderPlus, LogIn, RotateCw, SearchX } from "lucide-react";
-import { SITE } from "@/shared/config/site";
+import { useSiteConfig } from "@/shared/config/SiteConfigProvider";
 import { useSession } from "@/features/auth/SessionProvider";
-import { reorderGroups, reorderSites, setFavorite } from "@/features/navigation/api";
+import { onNavigationChanged, reorderGroups, reorderSites, setFavorite } from "@/features/navigation/api";
 import { useEditMode } from "@/features/navigation/EditModeContext";
 import { GroupEditor } from "@/features/navigation/GroupEditor";
 import { NavIndex } from "@/features/navigation/NavIndex";
@@ -13,8 +14,9 @@ import { useNavigation } from "@/features/navigation/useNavigation";
 import { applyGroupOrder, applySiteOrder, buildNavigationView, moveId } from "@/features/navigation/view";
 import { errorMessage, isUnauthorized } from "@/shared/api/http";
 import { useToast } from "@/shared/ui/Toast";
+import { useSlashFocus } from "@/shared/ui/useSlashFocus";
 import "@/features/navigation/nav.css";
-import "./home.css";
+import "./navigation.css";
 
 type EditorState =
   | { kind: "site"; site?: NavSite; groupId?: number }
@@ -49,10 +51,13 @@ function useActiveSection(keys: string[]): [string | null, (key: string) => void
   return [active, setActive];
 }
 
-export function HomePage() {
+/** 导航目录页（/navigation）：分类目录、站内筛选、编辑、排序与收藏。 */
+export function NavigationPage() {
   const toast = useToast();
   const { session, isAdmin, canViewPrivate, identityKey, openLogin, handleUnauthorized } = useSession();
-  const { editing } = useEditMode();
+  const { siteConfig } = useSiteConfig();
+  const { editing, setEditing } = useEditMode();
+  const { hash } = useLocation();
   const { state, reload, update } = useNavigation(identityKey);
   const [query, setQuery] = useState("");
   const [editor, setEditor] = useState<EditorState>(null);
@@ -66,17 +71,31 @@ export function HomePage() {
   const groupOf = useCallback((site: NavSite) => groupById.get(site.groupId), [groupById]);
   const [activeKey, setActiveKey] = useActiveSection(view?.sections.map((section) => section.key) ?? []);
 
+  useSlashFocus(searchRef);
+
   useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
-      const target = event.target as HTMLElement | null;
-      if (target?.closest("input, textarea, select, [contenteditable='true']") || document.querySelector("[role='dialog']")) return;
-      event.preventDefault();
-      searchRef.current?.focus();
-    }
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, []);
+    document.title = `${siteConfig.siteTitle} · ${siteConfig.siteName}`;
+  }, [siteConfig.siteTitle, siteConfig.siteName]);
+
+  useEffect(() => {
+    if (identityKey === "loading") return;
+    return onNavigationChanged(() => { void reload({ silent: true }).catch(() => undefined); });
+  }, [identityKey, reload]);
+
+  // 离开目录页就退出编辑，回来时是浏览状态
+  useEffect(() => () => setEditing(false), [setEditing]);
+
+  // 分类区块是异步渲染的，浏览器自带的锚点滚动拿不到元素：数据就绪后按 hash 补一次
+  const scrolledHash = useRef<string | null>(null);
+  useEffect(() => {
+    if (!view || !hash || scrolledHash.current === hash) return;
+    const key = hash.slice(1);
+    const element = document.getElementById(key);
+    if (!element) return;
+    scrolledHash.current = hash;
+    element.scrollIntoView();
+    setActiveKey(key);
+  }, [view, hash, setActiveKey]);
 
   /** 乐观更新后提交；失败时提示并以服务端数据为准重新加载。 */
   async function commit(action: () => Promise<unknown>, success?: string) {
@@ -122,14 +141,14 @@ export function HomePage() {
   let content;
   if (state.status === "loading" || !session) {
     content = (
-      <div className="home-skeleton" aria-busy="true" aria-label="正在加载导航">
-        <div className="home-skeleton-title" />
-        <div className="nav-grid">{Array.from({ length: 8 }, (_, index) => <div key={index} className="home-skeleton-card" />)}</div>
+      <div className="nav-skeleton" aria-busy="true" aria-label="正在加载导航">
+        <div className="nav-skeleton-title" />
+        <div className="nav-grid">{Array.from({ length: 8 }, (_, index) => <div key={index} className="nav-skeleton-card" />)}</div>
       </div>
     );
   } else if (state.status === "error") {
     content = (
-      <div className="home-empty" role="alert">
+      <div className="nav-empty" role="alert">
         <Compass aria-hidden="true" />
         <strong>导航暂时无法加载</strong>
         <p>{state.message}</p>
@@ -138,21 +157,21 @@ export function HomePage() {
     );
   } else if (view && view.sections.length === 0) {
     content = view.query ? (
-      <div className="home-empty">
+      <div className="nav-empty">
         <SearchX aria-hidden="true" />
         <strong>没有找到和「{query.trim()}」有关的站点</strong>
-        <p>换个短一点的关键词，或者清空搜索。</p>
-        <button className="btn" type="button" onClick={() => setQuery("")}>清空搜索</button>
+        <p>换个短一点的关键词，或者清空筛选。</p>
+        <button className="btn" type="button" onClick={() => setQuery("")}>清空筛选</button>
       </div>
     ) : isAdmin ? (
-      <div className="home-empty">
+      <div className="nav-empty">
         <FolderPlus aria-hidden="true" />
         <strong>还没有分类</strong>
         <p>先新建一个分类，再往里添加站点。</p>
         <button className="btn-primary" type="button" onClick={() => setEditor({ kind: "group" })}><FolderPlus />新建分类</button>
       </div>
     ) : (
-      <div className="home-empty">
+      <div className="nav-empty">
         <Compass aria-hidden="true" />
         <strong>还没有公开的导航</strong>
         <p>站长还没有公开任何站点。</p>
@@ -192,20 +211,7 @@ export function HomePage() {
 
   return (
     <div className={`home${editing ? " is-editing-page" : ""}`}>
-      <section className="site-container home-intro">
-        <div className="home-intro-copy">
-          <p className="home-eyebrow">{window.location.host}</p>
-          <h1>{SITE.title}</h1>
-          <p className="home-lede">{SITE.lede}</p>
-        </div>
-        {view && (
-          <dl className="home-stats">
-            <div><dt>站点</dt><dd>{view.totals.sites}</dd></div>
-            <div><dt>分类</dt><dd>{view.totals.groups}</dd></div>
-            {canViewPrivate && <div><dt>私密</dt><dd>{view.totals.privateSites}</dd></div>}
-          </dl>
-        )}
-      </section>
+      <h1 className="sr-only">{siteConfig.siteTitle}</h1>
       {editing && (
         <p className="site-container home-edit-hint">编辑中：点卡片修改内容，拖动卡片或用方向键调整顺序，点星标收藏。改动会立即保存。</p>
       )}

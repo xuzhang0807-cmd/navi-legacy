@@ -22,12 +22,12 @@ export const NavIndex = forwardRef<HTMLInputElement, NavIndexProps>(function Nav
     <div className="nav-index">
       <label className="nav-search">
         <Search aria-hidden="true" />
-        <span className="sr-only">搜索站点</span>
-        <input ref={searchRef} id="nav-search" type="search" value={query} placeholder="搜索名称、介绍或网址" autoComplete="off"
+        <span className="sr-only">筛选导航站点</span>
+        <input ref={searchRef} id="nav-search" type="search" value={query} placeholder="按名称、介绍或网址筛选" autoComplete="off"
           onChange={(event) => onQueryChange(event.target.value)}
           onKeyDown={(event) => { if (event.key === "Escape" && query) { event.preventDefault(); onQueryChange(""); } }} />
         {query
-          ? <button type="button" className="nav-search-clear" aria-label="清空搜索" onClick={() => onQueryChange("")}><X /></button>
+          ? <button type="button" className="nav-search-clear" aria-label="清空筛选" onClick={() => onQueryChange("")}><X /></button>
           : <kbd aria-hidden="true">/</kbd>}
       </label>
       {sections.length > 0 && (

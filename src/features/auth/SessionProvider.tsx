@@ -28,6 +28,7 @@ type SessionContextValue = {
   identityKey: string;
   refresh: () => Promise<void>;
   openLogin: () => void;
+  startBlogAuth: () => Promise<boolean>;
   enableEdit: () => Promise<void>;
   logout: () => Promise<void>;
   /** 接口返回 401 时调用：刷新会话并提示重新登录 */
@@ -35,6 +36,14 @@ type SessionContextValue = {
 };
 
 const GUEST: Session = { authenticated: false, role: "guest", user: null, loginMethods: { blog: false, password: false } };
+
+function guestSession(current: Session | null): Session {
+  return {
+    ...GUEST,
+    loginMethods: current?.loginMethods ?? GUEST.loginMethods,
+    blogLogoutUrl: current?.blogLogoutUrl,
+  };
+}
 
 const SessionContext = createContext<SessionContextValue | null>(null);
 
@@ -62,13 +71,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (id === seq.current) setSession(next);
     } catch {
       // 拿不到会话时按访客处理，绝不沿用旧的登录身份
-      if (id === seq.current) {
-        setSession((current) => ({
-          ...GUEST,
-          loginMethods: current?.loginMethods ?? GUEST.loginMethods,
-          blogLogoutUrl: current?.blogLogoutUrl,
-        }));
-      }
+      if (id === seq.current) setSession(guestSession);
     }
   }, []);
 
@@ -96,6 +99,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     else setBlogLogoutOffer(null);
   }, [isAuthenticated]);
 
+  const startBlogAuth = useCallback(async () => {
+    const next = await startBlogLogin(window.location.pathname + window.location.search);
+    if (next) {
+      setSession(next);
+      setLoginOpen(false);
+      toast(next.role === "admin" ? "已登录，私密分类和编辑功能已打开" : "已登录，私密分类已打开");
+      return true;
+    }
+    return false;
+  }, [toast]);
+
   const enableEdit = useCallback(async () => {
     try {
       const next = await startBlogLogin(window.location.pathname + window.location.search, "manage");
@@ -113,6 +127,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const logoutUrl = safeExternalUrl(session?.blogLogoutUrl);
     try {
       await logoutRequest();
+      // 退出已生效，不等下一次会话请求就收起私密内容。
+      seq.current++;
+      setSession(guestSession);
       if (wasBlog && logoutUrl) {
         setBlogLogoutOffer(logoutUrl);
         toast("已退出 Navi，可选择同时退出 Xublog");
@@ -149,10 +166,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     identityKey: session ? `${session.role}:${session.user?.method ?? ""}:${session.user?.name ?? ""}` : "loading",
     refresh,
     openLogin: () => setLoginOpen(true),
+    startBlogAuth,
     enableEdit,
     logout,
     handleUnauthorized,
-  }), [session, isAuthenticated, isOwner, canEnableEdit, isBlogOwner, previewAsGuest, blogLogoutOffer, dismissBlogLogoutOffer, refresh, enableEdit, logout, handleUnauthorized]);
+  }), [session, isAuthenticated, isOwner, canEnableEdit, isBlogOwner, previewAsGuest, blogLogoutOffer, dismissBlogLogoutOffer, refresh, startBlogAuth, enableEdit, logout, handleUnauthorized]);
 
   return (
     <SessionContext.Provider value={value}>
@@ -162,14 +180,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           methods={session?.loginMethods ?? GUEST.loginMethods}
           returnTo={window.location.pathname + window.location.search}
           onClose={() => setLoginOpen(false)}
-          onBlogLogin={async () => {
-            const next = await startBlogLogin(window.location.pathname + window.location.search);
-            if (next) {
-              setSession(next);
-              setLoginOpen(false);
-              toast(next.role === "admin" ? "已登录，私密分类和编辑功能已打开" : "已登录，私密分类已打开");
-            }
-          }}
+          onBlogLogin={async () => { await startBlogAuth(); }}
         />
       )}
     </SessionContext.Provider>

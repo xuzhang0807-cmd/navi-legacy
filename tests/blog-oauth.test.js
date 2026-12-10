@@ -257,6 +257,7 @@ test('navi:use grants read-only viewer access to private navigation without note
   for (const [method, path, body] of [
     ['POST', '/api/v1/groups', { name: 'Denied', isPublic: true }],
     ['PATCH', '/api/v1/sites/10', { name: 'Denied' }],
+    ['PATCH', '/api/v1/site-config', { siteName: 'Denied' }],
     ['PUT', '/api/v1/favorites/10', undefined],
     ['GET', '/api/v1/export', undefined],
     ['POST', '/api/v1/import', { version: 2, groups: [], sites: [], favorites: [] }],

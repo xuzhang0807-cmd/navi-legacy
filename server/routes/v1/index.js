@@ -19,7 +19,7 @@ function pathId(value) {
   return positiveId(/^[1-9]\d*$/.test(value) ? Number(value) : NaN);
 }
 
-export function createV1Routes(config, auth, navigation) {
+export function createV1Routes(config, auth, navigation, siteConfig) {
   const session = (response, value, duration) => setCookie(response, config, sessionCookie, value, duration);
   const flow = (response, value, duration) => setCookie(response, config, stateCookie, value, duration, callbackPath);
   const owner = (handle, body = false) => ({ access: 'owner', body, handle });
@@ -95,6 +95,10 @@ export function createV1Routes(config, auth, navigation) {
         navigation.unfavorite(id);
         return noContent();
       }),
+    }],
+    [/^\/site-config$/, {
+      GET: { handle: () => json(siteConfig.get()) },
+      PATCH: owner(({ body }) => json(siteConfig.update(body)), true),
     }],
     [/^\/export$/, { GET: owner(() => json(navigation.export(), 200, {
       'Content-Disposition': 'attachment; filename=navi-backup.json',

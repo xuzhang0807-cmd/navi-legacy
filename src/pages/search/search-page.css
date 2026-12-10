@@ -1,0 +1,45 @@
+/* 首页：820px 居中容器，顶部紧凑搜索舞台 + 下方 4 列 3D 磨砂卡片 */
+.site-container.search-page {
+  display: grid; align-content: start; gap: 38px;
+  max-width: calc(820px + 2 * var(--gutter));
+  padding-top: clamp(32px, 8vh, 88px); padding-bottom: 64px;
+}
+.search-quick { display: grid; gap: 14px; min-width: 0; }
+.search-quick .nav-empty {
+  padding-block: 36px; border: 1px solid var(--glass-border); border-radius: var(--radius-panel);
+  background: color-mix(in srgb, var(--card-solid) 82%, transparent);
+  backdrop-filter: blur(20px);
+  box-shadow: 0 14px 36px -18px rgb(5 10 24 / .36);
+}
+
+.quick-sites-manage {
+  margin-left: auto; align-self: center; padding: 4px 10px; border-radius: 999px;
+  background: color-mix(in srgb, var(--card-solid) 78%, transparent);
+  border: 1px solid var(--glass-border); backdrop-filter: blur(12px);
+  color: var(--muted); font-size: 12px; text-decoration: none;
+  transition: color .15s ease, border-color .15s ease, transform .16s ease;
+}
+.quick-sites-manage:hover { color: var(--fg); border-color: var(--accent); transform: translateY(-1px); }
+
+.search-more {
+  justify-self: center; display: inline-flex; align-items: center; gap: 6px;
+  padding: 7px 16px; border-radius: 999px;
+  border: 1px solid var(--glass-border);
+  background: color-mix(in srgb, var(--card-solid) 78%, transparent);
+  backdrop-filter: blur(16px) saturate(170%);
+  -webkit-backdrop-filter: blur(16px) saturate(170%);
+  box-shadow: 0 8px 22px -12px rgb(5 10 24 / .36);
+  color: var(--fg); font-size: 13px; font-weight: 500; text-decoration: none;
+  transition: color .16s ease, border-color .16s ease, transform .18s ease, box-shadow .18s ease;
+}
+.search-more:hover {
+  border-color: var(--accent); transform: translateY(-2px);
+  box-shadow: 0 12px 28px -12px rgb(5 10 24 / .48);
+}
+
+.search-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 6px; }
+.search-quick .search-empty-actions .btn { margin-top: 0; }
+
+@media (max-width: 600px) {
+  .site-container.search-page { gap: 28px; padding-top: 24px; padding-bottom: 48px; }
+}
