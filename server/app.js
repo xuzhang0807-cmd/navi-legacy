@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { readConfig } from './config.js';
 import { openDatabase } from './db/index.js';
@@ -16,6 +17,9 @@ import { createNavigationService } from './services/navigation.js';
 import { createSiteConfigService } from './services/site-config.js';
 
 const integrationPath = '/api/integrations/blog/navigation';
+const appManifestPath = '/.well-known/xublog-app.json';
+const wellKnownPath = '/.well-known';
+const wellKnownPrefix = `${wellKnownPath}/`;
 const readMethods = new Set(['GET', 'HEAD']);
 const apiPath = path => path === '/api' || path.startsWith('/api/');
 
@@ -37,6 +41,7 @@ export function createNaviServer(options = {}) {
   const v1 = createV1Routes(config, auth, navigation, siteConfig);
   const legacy = createLegacyRoutes(auth, navigation);
   const blogNavigation = createBlogNavigationRoute(config, navigation);
+  const appManifest = readFileSync(new URL('./xublog-app.json', import.meta.url), 'utf8');
 
   async function dispatch(context) {
     const { request, pathname } = context;
@@ -52,6 +57,21 @@ export function createNaviServer(options = {}) {
       if (pathname === integrationPath) return blogNavigation(context);
       if (pathname === '/api/v1' || pathname.startsWith('/api/v1/')) return v1(context);
       return legacy(context);
+    }
+    if (pathname === appManifestPath) {
+      if (!readMethods.has(request.method)) {
+        throw new HttpError(405, 'METHOD_NOT_ALLOWED', '该接口仅支持读取', { Allow: 'GET, HEAD' });
+      }
+      return new Response(appManifest, {
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-cache',
+          'X-Content-Type-Options': 'nosniff',
+        },
+      });
+    }
+    if (pathname === wellKnownPath || pathname.startsWith(wellKnownPrefix)) {
+      throw new HttpError(404, 'NOT_FOUND', '静态资源不存在');
     }
     if (pathname.startsWith('/healthz/')) throw new HttpError(404, 'NOT_FOUND', '接口不存在');
     if (readMethods.has(request.method)) return serveStatic(pathname, options.assetDirectory ?? config.assetDirectory);
