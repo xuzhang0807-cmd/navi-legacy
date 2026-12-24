@@ -15,10 +15,12 @@
 .nav-card.is-dragging { opacity: .4; transition-delay: 0s; }
 /* 点击后的开场（card-burst.ts）：浮起时盖过其他卡片，粉碎时由画布接手 */
 .nav-card[data-launch] { z-index: 20; }
-.nav-card[data-launch] .nav-card-face { will-change: auto; }
+/* 浮起后是一张实心卡片：底色不透明，标题去掉悬停时的彩色重影 */
+.nav-card.is-tiltable[data-launch] .nav-card-face { will-change: auto; background-color: var(--card-solid); }
 .nav-card[data-launch] .nav-card-face::before, .nav-card[data-launch] .nav-card-chroma { opacity: 1; }
 /* 粉粒快照里没有这些装饰，浮起时先淡出，切换到画布时才不会突然少一块 */
 .nav-card.is-tiltable[data-launch] :is(.nav-card-glare, .nav-card-gear, .nav-card-lock) { opacity: 0; }
+.nav-card.is-tiltable[data-launch] .nav-card-head :is(.site-icon, h3) { transform: none; filter: none; text-shadow: none; }
 .nav-card[data-launch="burst"] .nav-card-face { opacity: 0; transition: none; }
 .card-burst { position: fixed; z-index: 45; pointer-events: none; }
 
@@ -56,7 +58,7 @@
 
 /* 焦点聚光：悬停某张卡片时，同组其他卡片轻柔退让，让视线精准锁定当前卡片 */
 @media (hover: hover) and (pointer: fine) {
-  .nav-grid:has(.nav-card.is-tiltable:hover) .nav-card.is-tiltable:not(:hover) {
+  .nav-grid:has(.nav-card.is-tiltable:hover) .nav-card.is-tiltable:not(:hover, [data-launch]) {
     opacity: .76; transition-delay: 0s;
   }
   .nav-card.is-tiltable:hover { transition-delay: 0s; }

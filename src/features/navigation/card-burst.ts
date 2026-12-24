@@ -1,6 +1,6 @@
 /** 点击卡片后的开场：3D 浮起放大 → 从点击处炸成粉末 → 打开网站。 */
-const LIFT_MS = 640;
-const BURST_MS = 960;
+const LIFT_MS = 1080;
+const BURST_MS = 880;
 /** 从点击到打开网站的总时长 */
 export const LAUNCH_MS = LIFT_MS + BURST_MS;
 const PEAK_SCALE = 1.36;
@@ -9,6 +9,7 @@ const GRAIN = 3;
 const SPREAD = 300;
 const DRAG = 3.2;
 const EDGE_GAP = 16;
+const SHADOW_FADE_MS = 320;
 
 type Point = { x: number; y: number };
 
@@ -80,14 +81,19 @@ function snapshotCard(face: HTMLElement, hue: string, ratio: number): HTMLCanvas
   wash.addColorStop(0.6, `hsl(${hue} 80% 62% / 0)`);
   ctx.fillStyle = wash;
   ctx.fill();
-  // 与悬停时的色差边框一致
-  const rim = ctx.createLinearGradient(0, 0, width, height);
-  rim.addColorStop(0, "rgb(56 210 255 / .5)");
-  rim.addColorStop(0.4, `hsl(${hue} 85% 64% / .78)`);
-  rim.addColorStop(0.75, "rgb(244 114 182 / .46)");
-  rim.addColorStop(1, "rgb(251 191 36 / .38)");
+  // 边框和色差流光与 .nav-card-chroma 一致（130deg，四个颜色等距），切换到画布时颜色不跳
+  ctx.strokeStyle = style.borderTopColor;
+  ctx.stroke();
+  const angle = 130 * Math.PI / 180;
+  const along = { x: Math.sin(angle), y: -Math.cos(angle) };
+  const half = (width * Math.abs(along.x) + height * Math.abs(along.y)) / 2;
+  const rim = ctx.createLinearGradient(width / 2 - along.x * half, height / 2 - along.y * half, width / 2 + along.x * half, height / 2 + along.y * half);
+  [style.getPropertyValue("--chroma-cyan"), `hsl(${hue} 85% 64% / .78)`, style.getPropertyValue("--chroma-magenta"), style.getPropertyValue("--chroma-amber")]
+    .forEach((color, index) => rim.addColorStop(index / 3, color.trim() || "transparent"));
   ctx.strokeStyle = rim;
   ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(0.75, 0.75, width - 1.5, height - 1.5, parseFloat(style.borderTopLeftRadius) || 0);
   ctx.stroke();
 
   const icon = face.querySelector<HTMLElement>(".site-icon");
@@ -131,6 +137,38 @@ function tintSnapshot(source: HTMLCanvasElement, hue: string): HTMLCanvasElement
   return canvas;
 }
 
+/** 卡片外围的阴影单独成图（中间挖空），粉碎开始后淡出，不会在切换的一瞬间消失。 */
+function snapshotShadow(face: HTMLElement, ratio: number, margin: number): HTMLCanvasElement {
+  const width = face.offsetWidth * ratio;
+  const height = face.offsetHeight * ratio;
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.ceil(width + margin * 2);
+  canvas.height = Math.ceil(height + margin * 2);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return canvas;
+  const style = getComputedStyle(face);
+  const radius = (parseFloat(style.borderTopLeftRadius) || 0) * ratio;
+  const shadows = `${getComputedStyle(face, "::before").boxShadow}, ${style.boxShadow}`;
+  const away = canvas.width * 2;
+  for (const [, color, x, y, blur, spread] of shadows.matchAll(/([a-z]+\([^)]*\)) (-?[\d.]+)px (-?[\d.]+)px ([\d.]+)px (-?[\d.]+)px(?! inset)/g)) {
+    const grow = Number(spread) * ratio;
+    // 图形画在画布外，只让阴影落进来
+    ctx.shadowColor = color;
+    ctx.shadowBlur = Number(blur) * ratio;
+    ctx.shadowOffsetX = Number(x) * ratio + away;
+    ctx.shadowOffsetY = Number(y) * ratio;
+    ctx.beginPath();
+    ctx.roundRect(margin - grow - away, margin - grow, width + grow * 2, height + grow * 2, Math.max(0, radius + grow));
+    ctx.fill();
+  }
+  ctx.shadowColor = "transparent";
+  ctx.globalCompositeOperation = "destination-out";
+  ctx.beginPath();
+  ctx.roundRect(margin, margin, width, height, radius);
+  ctx.fill();
+  return canvas;
+}
+
 type Grain = {
   source: HTMLCanvasElement;
   sx: number; sy: number;
@@ -143,6 +181,8 @@ function shatter(face: HTMLElement, hue: string, left: number, top: number, orig
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const card = snapshotCard(face, hue, PEAK_SCALE * dpr);
   const tinted = tintSnapshot(card, hue);
+  const shadowMargin = Math.round(120 * dpr);
+  const shadow = snapshotShadow(face, PEAK_SCALE * dpr, shadowMargin);
 
   // 画布只覆盖卡片四周，不铺满整屏；全部按设备像素取整，静止的粉粒之间才不会有细缝
   const x0 = Math.max(0, Math.floor(left - SPREAD));
@@ -195,6 +235,11 @@ function shatter(face: HTMLElement, hue: string, left: number, top: number, orig
     const elapsed = Math.max(0, now - start);
     ctx!.globalAlpha = 1;
     ctx!.clearRect(0, 0, stage.width, stage.height);
+    if (elapsed < SHADOW_FADE_MS) {
+      ctx!.globalAlpha = 1 - elapsed / SHADOW_FADE_MS;
+      ctx!.drawImage(shadow, baseX - shadowMargin, baseY - shadowMargin);
+      ctx!.globalAlpha = 1;
+    }
     if (elapsed < 260) {
       const flash = elapsed / 260;
       const radius = (30 + 170 * flash) * dpr;
@@ -256,12 +301,27 @@ export function launchCard(card: HTMLElement, face: HTMLElement, hue: number, po
   const side = origin.x < 0.5 ? -1 : 1;
   const turn = (x: number, y: number) => `perspective(860px) rotateX(${x}deg) rotateY(${y}deg)`;
 
+  // 从悬停时的实际姿态接着动，起步不跳
+  const pose = getComputedStyle(face);
+  const from = {
+    translate: pose.translate === "none" ? "0px 0px" : pose.translate,
+    scale: pose.scale === "none" ? "1" : pose.scale,
+    transform: turn(parseFloat(pose.getPropertyValue("--rx")) || 0, parseFloat(pose.getPropertyValue("--ry")) || 0),
+  };
+
   card.dataset.launch = "lift";
-  const lift = face.animate([
-    { offset: 0.42, translate: `${dx * 0.6}px ${dy * 0.7 - 8}px`, scale: 1.2, transform: turn(17, side * 20), easing: "cubic-bezier(.45, 0, .3, 1)" },
-    { offset: 0.78, translate: `${dx}px ${dy - 6}px`, scale: PEAK_SCALE + 0.04, transform: turn(-6, side * -9), easing: "ease-out" },
-    { offset: 1, translate: `${dx}px ${dy}px`, scale: PEAK_SCALE, transform: turn(0, 0) },
-  ], { duration: LIFT_MS, easing: "cubic-bezier(.2, .75, .25, 1)", fill: "forwards" });
+  // 上升放大是一整段曲线，中间没有停顿点；倾斜只起伏一次，末尾放平后再炸开
+  const lift = [
+    face.animate(
+      [{ translate: from.translate, scale: from.scale }, { translate: `${dx}px ${dy}px`, scale: PEAK_SCALE }],
+      { duration: LIFT_MS, easing: "cubic-bezier(.4, 0, .2, 1)", fill: "forwards" },
+    ),
+    face.animate([
+      { transform: from.transform, easing: "ease-in-out" },
+      { offset: 0.42, transform: turn(11, side * 15), easing: "ease-in-out" },
+      { transform: turn(0, 0) },
+    ], { duration: LIFT_MS, fill: "forwards" }),
+  ];
 
   let stopShatter: (() => void) | null = null;
   const burstTimer = window.setTimeout(() => {
@@ -279,7 +339,7 @@ export function launchCard(card: HTMLElement, face: HTMLElement, hue: number, po
     window.clearTimeout(burstTimer);
     window.clearTimeout(openTimer);
     stopShatter?.();
-    lift.cancel();
+    lift.forEach((animation) => animation.cancel());
     delete card.dataset.launch;
     if (cancelActive === reset) cancelActive = null;
   }

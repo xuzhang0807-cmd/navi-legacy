@@ -50,6 +50,15 @@ test("the card opening effect stays within 1.5 to 2 seconds, and the large sideb
   }
 });
 
+test("a lifted card is solid: opaque background, and never dimmed by hovering a neighbour", async () => {
+  const css = rules(await read("features/navigation/nav.css"));
+  const face = css.find(([selector]) => selector === ".nav-card.is-tiltable[data-launch] .nav-card-face");
+  assert.match(face?.[1] ?? "", /background-color:\s*var\(--card-solid\)/);
+  const dim = css.filter(([selector, body]) => /:has\(\.nav-card[^)]*:hover\)/.test(selector) && /opacity/.test(body));
+  assert.ok(dim.length);
+  for (const [selector] of dim) assert.match(selector, /:not\([^)]*\[data-launch\]/, selector);
+});
+
 test("no idle animation loops except the loading skeleton, and the wallpaper never animates filters", async () => {
   const files = (await readdir(src, { recursive: true })).filter((name) => name.endsWith(".css"));
   for (const file of files) {
