@@ -16,6 +16,8 @@ pnpm dev         # http://localhost:5173，/api 代理到 8787
 pnpm test
 ```
 
+在 Paseo 里用 Scripts 启动（`paseo.json` → `scripts/paseo.sh`），前后端一起启停：看页面用 `dev`（自动端口，可以几个分支同时开，但不能登录）；要登录，或要让本地博客首页读到导航数据，用 `dev-5173`，同一时间只能开一个。Paseo 新建的 worktree 会自动装依赖，并复制一份开发数据库。
+
 `pnpm start` 用于已构建的服务器运行环境，读取 `.env`。`pnpm dev:server` 读取 `.dev.vars` 和 `.env.local`，使用 Node watch。开发来源默认是 `http://localhost:5173`。验证本地登录时从 `pnpm dev` 打开的地址访问。本地 SQLite 独立于历史 D1。
 
 `pnpm dev:demo` 只启动前端，用 `src/demo/` 里的浏览器内假后端和示例数据，不调用 `/api`。点「登录 → 使用 Xublog 账号登录」可切到只读成员视图，再点「启用编辑」切到站长视图，适合单独改页面。

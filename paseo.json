@@ -1,0 +1,9 @@
+{
+  "worktree": {
+    "setup": "bash scripts/paseo.sh setup"
+  },
+  "scripts": {
+    "dev": { "type": "service", "command": "bash scripts/paseo.sh dev" },
+    "dev-5173": { "type": "service", "port": 5173, "command": "bash scripts/paseo.sh dev" }
+  }
+}

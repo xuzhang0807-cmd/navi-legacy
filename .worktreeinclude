@@ -1,0 +1,3 @@
+# Paseo 新建 worktree 时从源目录复制的本机文件（不进 Git）
+.dev.vars
+.env.local
