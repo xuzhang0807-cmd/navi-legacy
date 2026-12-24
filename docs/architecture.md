@@ -22,7 +22,7 @@ src/                         前端（Vite root）
   features/                  按业务拆分：navigation/（卡片、分类、编辑器）、search/（引擎海报与搜索框）、auth/（会话、登录）
   shared/                    与业务无关的公共层
     api/                     fetch 封装、错误类型、演示模式适配
-    config/                  站点配置（SiteConfigProvider）与内置场景壁纸预设
+    config/                  站点配置（SiteConfigProvider，附本机首屏缓存）与内置场景壁纸预设
     ui/                      按钮、抽屉、对话框、提示条等基础组件
     theme/                   设计令牌、基础样式、亮暗与跟随系统主题
     lib/                     纯函数（网址、图标规范化等），可被 node --test 直接导入
@@ -238,7 +238,14 @@ Navi 端复核：
 
 - 响应：`{"visibility":"public|private","groups":[{"id","name","order_num","is_public","sites":[{"id","group_id","name","url","icon","description","order_num","is_public"}]}]}`，不含 `notes`，按排序返回。字段名保持 snake_case，是与博客 `app/lib/navigation-model.ts` 的稳定约定，不随 v1 改名。无效的凭据返回 401，响应为 `{"error":"无效的导航集成凭据"}`。
 - `BLOG_NAVIGATION_TOKEN` 只读，没有任何写入或管理权限；它与 OAuth 客户端密钥是两个独立的值。
-- 卡片规格（核心信息结构两边一致）：第一行图标 + 14px/600 名称（单行省略），第二行 12px 介绍（最多两行）；站长视图里私密卡片加虚线边框和锁标记。Navi 端采用磨砂玻璃质感、悬停 3D 倾斜与光学色差高光。
+- 卡片规格（核心信息结构两边一致）：第一行图标 + 14px/600 名称（单行省略），第二行 12px 介绍（最多两行）；站长视图里私密卡片加虚线边框和锁标记。Navi 端采用半透明层次、悬停 3D 倾斜与光学色差高光。
+- 点击卡片先播放 1.6 秒开场（`card-burst.ts`：浮起放大、从点击处炸成粉末），再打开网站。组合键、中键点击和「减弱动态效果」直接打开；中途离开页面则取消。
+- 动效约束（避免闪烁和抽搐，`tests/motion.test.js` 会检查）：
+  - 接收悬停的元素自身不位移，位移放在内层（`.nav-card` 静止，`.nav-card-face` 倾斜），否则指针停在边缘时悬停状态会反复开合。
+  - 除加载骨架屏外不用无限循环动画：页面上有毛玻璃时，任何循环动画都会让它逐帧重算。
+  - 壁纸不过渡 `filter`；虚化层由 `Wallpaper` 预先烘焙成小图，交互时只改透明度。
+  - 数量会增长的元素（卡片、分类标题）不用 `backdrop-filter`，目录这类大面积常驻面板也不用，只留给页头、搜索框等小面积元素。
+  - 不用悬停时才出现的伪元素扩大点击区：指针从上面离开时浏览器不派发 `pointerout`，React 收不到离开事件，卡片会一直歪着。
 
 ## 7. 部署（bero）
 

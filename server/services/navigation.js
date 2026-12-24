@@ -66,11 +66,13 @@ export function createNavigationService(store, now) {
     integration(viewer) {
       const privateAccess = viewer.role === 'blog-integration';
       const data = store.list(privateAccess, false);
+      const visibleSiteIds = new Set(data.sites.map(site => site.id));
       const groups = combine(data, ({ id, name, order_num, is_public }) => ({ id, name, order_num, is_public }),
         ({ id, group_id, name, url, icon, description, order_num, is_public }) => ({
           id, group_id, name, url, icon, description, order_num, is_public,
         }));
-      return { groups, visibility: privateAccess ? 'private' : 'public' };
+      const favorites = privateAccess ? store.favorites().filter(id => visibleSiteIds.has(id)) : [];
+      return { groups, favorites, visibility: privateAccess ? 'private' : 'public' };
     },
     createGroup: body => groupJson(store.createGroup(groupInput(body))),
     updateGroup: (id, body) => groupJson(requireGroup(store.updateGroup(id, groupInput(body, true)))),

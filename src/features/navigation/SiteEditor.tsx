@@ -1,9 +1,10 @@
-import { useId, useState, type ChangeEvent } from "react";
+import { useEffect, useId, useRef, useState, type ChangeEvent } from "react";
 import { Globe, ImageUp, Lock, Save, Trash2, WandSparkles } from "lucide-react";
 import { errorMessage, isUnauthorized } from "@/shared/api/http";
 import { faviconUrl, normalizeIconInput, normalizeWebsiteUrl } from "@/shared/lib/site-icons";
 import { Overlay } from "@/shared/ui/Overlay";
 import { createSite, deleteSite, updateSite } from "./api";
+import { createInitialSiteDraft, isSiteDraftDirty, type SiteDraft } from "./editor-state";
 import { SiteIcon } from "./SiteIcon";
 import { LIMITS, type NavGroup, type NavSite, type SiteInput } from "./types";
 import "./editor.css";
@@ -22,31 +23,36 @@ const ICON_MAX_BYTES = 256 * 1024;
 
 /** 网站设置弹窗：卡片齿轮、编辑模式点卡片、添加站点都用它。 */
 export function SiteEditor({ site, groups, defaultGroupId, onClose, onDone, onUnauthorized }: SiteEditorProps) {
-  const [draft, setDraft] = useState({
-    name: site?.name ?? "",
-    url: site?.url ?? "",
-    icon: site?.icon ?? "",
-    description: site?.description ?? "",
-    notes: site?.notes ?? "",
-    groupId: site?.groupId ?? defaultGroupId ?? groups[0]?.id ?? 0,
-    isPublic: site?.isPublic ?? true,
-  });
+  const [initial] = useState<SiteDraft>(() => createInitialSiteDraft(site, defaultGroupId, groups));
+  const [draft, setDraft] = useState<SiteDraft>(initial);
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<null | "save" | "delete">(null);
+  const busy = pending !== null;
+  const busyRef = useRef(false);
+  const mountedRef = useRef(true);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const iconId = useId();
+  const visibilityName = useId();
   const group = groups.find((item) => item.id === draft.groupId);
-  const set = <K extends keyof typeof draft>(key: K, value: (typeof draft)[K]) => { setDraft((current) => ({ ...current, [key]: value })); setError(""); };
+  const dirty = isSiteDraftDirty(draft, initial);
+  const set = <K extends keyof SiteDraft>(key: K, value: SiteDraft[K]) => { setDraft((current) => ({ ...current, [key]: value })); setError(""); };
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   let previewIcon: string | null = null;
   try { previewIcon = normalizeIconInput(draft.icon) || null; } catch { /* 图标有误时预览先用名称首字 */ }
 
   function fetchIcon() {
+    if (busy) return;
     try { set("icon", faviconUrl(draft.url)); }
     catch (reason) { setError(errorMessage(reason, "请先填写有效的网站链接。")); }
   }
 
   function uploadIcon(event: ChangeEvent<HTMLInputElement>) {
+    if (busy) return;
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = "";
     if (!file) return;
@@ -55,8 +61,10 @@ export function SiteEditor({ site, groups, defaultGroupId, onClose, onDone, onUn
       return;
     }
     const reader = new FileReader();
-    reader.onload = () => { if (typeof reader.result === "string") set("icon", reader.result); };
-    reader.onerror = () => setError("图片读取失败，请重试。");
+    reader.onload = () => {
+      if (!busyRef.current && mountedRef.current && typeof reader.result === "string") set("icon", reader.result);
+    };
+    reader.onerror = () => { if (mountedRef.current) setError("图片读取失败，请重试。"); };
     reader.readAsDataURL(file);
   }
 
@@ -74,86 +82,119 @@ export function SiteEditor({ site, groups, defaultGroupId, onClose, onDone, onUn
     return { groupId: group.id, name, url, icon: icon || null, description: draft.description.trim(), notes: draft.notes.trim(), isPublic: draft.isPublic };
   }
 
-  async function run(action: () => Promise<unknown>, message: string) {
-    setBusy(true);
-    try { await action(); onDone(message); }
-    catch (reason) {
+  async function run(kind: "save" | "delete", action: () => Promise<unknown>, message: string) {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setPending(kind);
+    try {
+      await action();
+      onDone(message);
+    } catch (reason) {
       if (isUnauthorized(reason)) { onUnauthorized(); onClose(); return; }
-      setError(errorMessage(reason, "保存失败，请重试。"));
-    } finally { setBusy(false); }
+      if (mountedRef.current) setError(errorMessage(reason, kind === "delete" ? "删除失败，请重试。" : "保存失败，请重试。"));
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current) setPending(null);
+    }
   }
 
   function save() {
+    if (busyRef.current) return;
     const input = validate();
     if (!input) return;
-    void run(() => (site ? updateSite(site.id, input) : createSite(input)), site ? "已保存" : "已添加网站");
+    void run("save", () => (site ? updateSite(site.id, input) : createSite(input)), site ? "已保存" : "已添加网站");
   }
 
   function remove() {
-    if (!site) return;
+    if (!site || busyRef.current) return;
     if (!confirmDelete) { setConfirmDelete(true); return; }
-    void run(() => deleteSite(site.id), `已删除「${site.name}」`);
+    void run("delete", () => deleteSite(site.id), `已删除「${site.name}」`);
   }
 
-  const footer = (
+  const footer = (requestClose: () => void) => (
     <>
       {site && (
         <button className="btn-danger editor-delete" type="button" disabled={busy} onClick={remove} onBlur={() => setConfirmDelete(false)}>
-          <Trash2 />{confirmDelete ? "确认删除" : "删除"}
+          <Trash2 />{pending === "delete" ? "正在删除…" : confirmDelete ? "确认删除" : "删除"}
         </button>
       )}
       <div className="overlay-foot-actions">
-        <button className="btn" type="button" onClick={onClose}>取消</button>
-        <button className="btn-primary" type="submit" disabled={busy}><Save />{busy ? "正在保存…" : "保存"}</button>
+        <button className="btn" type="button" disabled={busy} onClick={requestClose}>取消</button>
+        <button className="btn-primary" type="submit" disabled={busy}><Save />{pending === "save" ? "正在保存…" : "保存"}</button>
       </div>
     </>
   );
 
   return (
-    <Overlay size="lg" title={site ? "网站设置" : "添加网站"} onClose={onClose} onSubmit={save} footer={footer}>
+    <Overlay size="lg" title={site ? "网站设置" : "添加网站"} busy={busy} dirty={dirty} onClose={onClose} onSubmit={save} footer={footer}>
       <label className="field">
         <span className="field-label">网站名称<span className="field-required" aria-hidden="true">*</span></span>
-        <input className="input" data-autofocus required value={draft.name} maxLength={LIMITS.siteName} placeholder="例如：GitHub" onChange={(event) => set("name", event.target.value)} />
+        <input className="input" data-autofocus required disabled={busy} value={draft.name} maxLength={LIMITS.siteName} placeholder="例如：GitHub" onChange={(event) => set("name", event.target.value)} />
       </label>
       <label className="field">
         <span className="field-label">网站链接<span className="field-required" aria-hidden="true">*</span> <span className="field-hint">可以省略 https://</span></span>
-        <input className="input" required value={draft.url} inputMode="url" autoComplete="off" placeholder="github.com" onChange={(event) => set("url", event.target.value)} />
+        <input className="input" required disabled={busy} value={draft.url} inputMode="url" autoComplete="off" placeholder="github.com" onChange={(event) => set("url", event.target.value)} />
       </label>
       <div className="field">
         <label className="field-label" htmlFor={iconId}>图标 <span className="field-hint">图片地址或 8 个字以内的文字，留空显示名称首字</span></label>
         <div className="editor-icon-row">
           <span className="editor-icon-preview" title="图标预览"><SiteIcon icon={previewIcon} name={draft.name.trim() || "?"} /></span>
           <div className="editor-icon-input">
-            <input id={iconId} className="input" value={draft.icon} autoComplete="off" placeholder="https://…/favicon.ico" onChange={(event) => set("icon", event.target.value)} />
-            <button className="editor-icon-action editor-icon-fetch" type="button" onClick={fetchIcon} aria-label="按网站链接获取图标" title="按网站链接自动获取图标"><WandSparkles /></button>
-            <label className="editor-icon-action editor-upload" title="上传图标（最大 256 KB）">
+            <input id={iconId} className="input" disabled={busy} value={draft.icon} autoComplete="off" placeholder="https://…/favicon.ico" onChange={(event) => set("icon", event.target.value)} />
+            <button className="editor-icon-action editor-icon-fetch" type="button" disabled={busy} onClick={fetchIcon} aria-label="按网站链接获取图标" title="按网站链接自动获取图标"><WandSparkles /></button>
+            <label className={`editor-icon-action editor-upload${busy ? " is-disabled" : ""}`} title="上传图标（最大 256 KB）">
               <ImageUp />
-              <input type="file" accept={ICON_TYPES.join(",")} aria-label="上传图标" onChange={uploadIcon} />
+              <input type="file" accept={ICON_TYPES.join(",")} disabled={busy} aria-label="上传图标" onChange={uploadIcon} />
             </label>
           </div>
         </div>
       </div>
       <label className="field">
         <span className="field-label">网站描述 <span className="field-hint">公开，博客首页也会显示</span></span>
-        <textarea className="textarea" rows={2} value={draft.description} maxLength={LIMITS.description} placeholder="这是什么，为什么值得收藏" onChange={(event) => set("description", event.target.value)} />
+        <textarea className="textarea" rows={2} disabled={busy} value={draft.description} maxLength={LIMITS.description} placeholder="这是什么，为什么值得收藏" onChange={(event) => set("description", event.target.value)} />
       </label>
       <label className="field">
         <span className="field-label">备注 <span className="field-hint is-private">仅站长可见，不会发给博客</span></span>
-        <textarea className="textarea" rows={3} value={draft.notes} maxLength={LIMITS.notes} placeholder="账号提示、到期时间之类" onChange={(event) => set("notes", event.target.value)} />
+        <textarea className="textarea" rows={3} disabled={busy} value={draft.notes} maxLength={LIMITS.notes} placeholder="账号提示、到期时间之类" onChange={(event) => set("notes", event.target.value)} />
       </label>
       <div className="editor-row">
         <label className="field">
           <span className="field-label">分类</span>
-          <select className="select" value={draft.groupId} onChange={(event) => set("groupId", Number(event.target.value))}>
+          <select className="select" disabled={busy} value={draft.groupId} onChange={(event) => set("groupId", Number(event.target.value))}>
             {groups.map((item) => <option key={item.id} value={item.id}>{item.name}{item.isPublic ? "" : "（私密分类）"}</option>)}
           </select>
         </label>
         <div className="field">
-          <span className="field-label">可见范围</span>
-          <div className="site-editor-visibility" role="radiogroup" aria-label="可见范围">
-            <button type="button" role="radio" aria-checked={draft.isPublic} title="访客和博客首页都能看到" onClick={() => set("isPublic", true)}><Globe />公开</button>
-            <button type="button" role="radio" aria-checked={!draft.isPublic} title="有 Navi 使用权限的用户登录后可见" onClick={() => set("isPublic", false)}><Lock />私密</button>
-          </div>
+          <span className="field-label" aria-hidden="true">可见范围</span>
+          <fieldset className="editor-fieldset">
+            <legend className="sr-only">可见范围</legend>
+            <div className="site-editor-visibility">
+              <label className="site-editor-option" title="访客和博客首页都能看到">
+                <input
+                  className="sr-only"
+                  type="radio"
+                  name={visibilityName}
+                  value="public"
+                  checked={draft.isPublic}
+                  disabled={busy}
+                  onChange={() => set("isPublic", true)}
+                />
+                <span className="site-editor-option-body"><Globe aria-hidden="true" />公开</span>
+              </label>
+              <label className="site-editor-option is-private" title="有 Navi 使用权限的用户登录后可见">
+                <input
+                  className="sr-only"
+                  type="radio"
+                  name={visibilityName}
+                  value="private"
+                  checked={!draft.isPublic}
+                  disabled={busy}
+                  onChange={() => set("isPublic", false)}
+                />
+                <span className="site-editor-option-body"><Lock aria-hidden="true" />私密</span>
+              </label>
+            </div>
+          </fieldset>
         </div>
       </div>
       <p className={`editor-note${group && !group.isPublic && draft.isPublic ? " is-warn" : ""}`}>

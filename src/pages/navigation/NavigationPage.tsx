@@ -5,23 +5,41 @@ import { useSiteConfig } from "@/shared/config/SiteConfigProvider";
 import { useSession } from "@/features/auth/SessionProvider";
 import { onNavigationChanged, reorderGroups, reorderSites, setFavorite } from "@/features/navigation/api";
 import { useEditMode } from "@/features/navigation/EditModeContext";
+import {
+  closeEditorByToken,
+  isEditorBoundToIdentity,
+  openEditorInstance,
+  resolveActiveEditor,
+  type EditorIdentity,
+  type EditorInstance,
+  type EditorPayload,
+} from "@/features/navigation/editor-state";
 import { GroupEditor } from "@/features/navigation/GroupEditor";
 import { NavIndex } from "@/features/navigation/NavIndex";
 import { NavSection } from "@/features/navigation/NavSection";
+import {
+  beginFavoriteOp,
+  beginGroupOrderOp,
+  beginSiteOrderOp,
+  commitOptimisticOp,
+  createOptimisticLedger,
+  ensureLedgerIdentity,
+  failOptimisticOp,
+  readEffectiveFavorite,
+  readEffectiveGroupOrder,
+  rebaseOptimisticLedger,
+  type OptimisticLedger,
+  type OptimisticOp,
+} from "@/features/navigation/optimistic";
 import { SiteEditor } from "@/features/navigation/SiteEditor";
-import type { NavGroup, NavSite } from "@/features/navigation/types";
+import type { NavGroup, NavSite, NavigationData } from "@/features/navigation/types";
 import { useNavigation } from "@/features/navigation/useNavigation";
-import { applyGroupOrder, applySiteOrder, buildNavigationView, moveId } from "@/features/navigation/view";
+import { buildNavigationView, moveId, resolveNavigationEmptyState, shouldIncludeEmptyGroups } from "@/features/navigation/view";
 import { errorMessage, isUnauthorized } from "@/shared/api/http";
 import { useToast } from "@/shared/ui/Toast";
 import { useSlashFocus } from "@/shared/ui/useSlashFocus";
 import "@/features/navigation/nav.css";
 import "./navigation.css";
-
-type EditorState =
-  | { kind: "site"; site?: NavSite; groupId?: number }
-  | { kind: "group"; group?: NavGroup }
-  | null;
 
 const byOrder = (a: NavGroup, b: NavGroup) => a.order - b.order || a.id - b.id;
 
@@ -58,13 +76,46 @@ export function NavigationPage() {
   const { siteConfig } = useSiteConfig();
   const { editing, setEditing } = useEditMode();
   const { hash } = useLocation();
-  const { state, reload, update } = useNavigation(identityKey);
+  const identityKeyRef = useRef(identityKey);
+  identityKeyRef.current = identityKey;
+  const ledgerRef = useRef<OptimisticLedger>(createOptimisticLedger(identityKey));
+  const rebaseNavigation = useCallback((serverData: NavigationData, key: string) => {
+    const rebased = rebaseOptimisticLedger(ledgerRef.current, serverData, key);
+    ledgerRef.current = rebased.ledger;
+    return rebased.data;
+  }, []);
+  const { state, reload, update } = useNavigation(identityKey, { rebase: rebaseNavigation });
   const [query, setQuery] = useState("");
-  const [editor, setEditor] = useState<EditorState>(null);
+  const [editor, setEditor] = useState<EditorInstance | null>(null);
+  const [syncError, setSyncError] = useState("");
+  const [retryingSync, setRetryingSync] = useState(false);
+  const editorTokenRef = useRef(0);
   const searchRef = useRef<HTMLInputElement>(null);
 
+  const editorIdentity = useMemo<EditorIdentity>(() => ({ identityKey, canManage: isAdmin }), [identityKey, isAdmin]);
+  const activeEditor = resolveActiveEditor(editor, editorIdentity);
+
+  useEffect(() => {
+    if (editor && !isEditorBoundToIdentity(editor, editorIdentity)) {
+      setEditor(null);
+    }
+  }, [editor, editorIdentity]);
+
+  useEffect(() => {
+    ledgerRef.current = createOptimisticLedger(identityKey);
+    setSyncError("");
+    setRetryingSync(false);
+  }, [identityKey]);
+
   const data = state.status === "ready" ? state.data : null;
-  const view = useMemo(() => (data ? buildNavigationView(data, { asGuest: !canViewPrivate, query, includeEmptyGroups: editing }) : null), [data, canViewPrivate, query, editing]);
+  const includeEmptyGroups = useMemo(
+    () => (data ? shouldIncludeEmptyGroups(data, { editing, isAdmin }) : editing),
+    [data, editing, isAdmin],
+  );
+  const view = useMemo(
+    () => (data ? buildNavigationView(data, { asGuest: !canViewPrivate, query, includeEmptyGroups }) : null),
+    [data, canViewPrivate, query, includeEmptyGroups],
+  );
   const favorites = useMemo(() => new Set(data?.favorites ?? []), [data]);
   const groups = useMemo(() => [...(data?.groups ?? [])].sort(byOrder), [data]);
   const groupById = useMemo(() => new Map(groups.map((group) => [group.id, group])), [groups]);
@@ -77,10 +128,26 @@ export function NavigationPage() {
     document.title = `${siteConfig.siteTitle} · ${siteConfig.siteName}`;
   }, [siteConfig.siteTitle, siteConfig.siteName]);
 
+  const syncAfterMutation = useCallback(async (prefix: string) => {
+    const key = identityKeyRef.current;
+    try {
+      await reload({ silent: true });
+      if (identityKeyRef.current === key) setSyncError("");
+    } catch (reason) {
+      if (identityKeyRef.current !== key) return;
+      if (isUnauthorized(reason)) {
+        setSyncError("");
+        handleUnauthorized();
+        return;
+      }
+      setSyncError(`${prefix}（${errorMessage(reason, "请检查网络后重试。")}）`);
+    }
+  }, [handleUnauthorized, reload]);
+
   useEffect(() => {
     if (identityKey === "loading") return;
-    return onNavigationChanged(() => { void reload({ silent: true }).catch(() => undefined); });
-  }, [identityKey, reload]);
+    return onNavigationChanged(() => { void syncAfterMutation("导航数据已变更，但刷新列表失败"); });
+  }, [identityKey, syncAfterMutation]);
 
   // 离开目录页就退出编辑，回来时是浏览状态
   useEffect(() => () => setEditing(false), [setEditing]);
@@ -97,46 +164,101 @@ export function NavigationPage() {
     setActiveKey(key);
   }, [view, hash, setActiveKey]);
 
-  /** 乐观更新后提交；失败时提示并以服务端数据为准重新加载。 */
-  async function commit(action: () => Promise<unknown>, success?: string) {
+  function openEditor(payload: EditorPayload) {
+    const next = openEditorInstance(payload, editorIdentity, ++editorTokenRef.current);
+    if (next) setEditor(next);
+  }
+
+  function closeEditor(token: number) {
+    setEditor((current) => closeEditorByToken(current, token));
+  }
+
+  async function retrySync() {
+    if (retryingSync) return;
+    const key = identityKeyRef.current;
+    setRetryingSync(true);
+    try {
+      await reload({ silent: true });
+      if (identityKeyRef.current === key) {
+        setSyncError("");
+        toast("已重新同步导航列表");
+      }
+    } catch (reason) {
+      if (identityKeyRef.current !== key) return;
+      if (isUnauthorized(reason)) {
+        setSyncError("");
+        handleUnauthorized();
+        return;
+      }
+      setSyncError(`重新同步失败（${errorMessage(reason, "请检查网络后重试。")}）`);
+    } finally {
+      if (identityKeyRef.current === key) setRetryingSync(false);
+    }
+  }
+
+  /** 乐观更新后提交；失败时仅回滚该次改动，并尝试与服务端重新同步。 */
+  async function commitOptimistic(op: OptimisticOp, action: () => Promise<unknown>, success?: string) {
     try {
       await action();
-      if (success) toast(success);
+      ledgerRef.current = commitOptimisticOp(ledgerRef.current, op);
+      if (success && identityKeyRef.current === op.identityKey) toast(success);
     } catch (reason) {
-      if (isUnauthorized(reason)) handleUnauthorized();
-      else toast(errorMessage(reason), "error");
-      await reload({ silent: true }).catch(() => undefined);
+      const { ledger: nextLedger, rollback } = failOptimisticOp(ledgerRef.current, op);
+      ledgerRef.current = nextLedger;
+      if (rollback) update(rollback, op.identityKey);
+      if (identityKeyRef.current !== op.identityKey) return;
+      if (isUnauthorized(reason)) {
+        setSyncError("");
+        handleUnauthorized();
+        return;
+      }
+      toast(errorMessage(reason), "error");
+      await syncAfterMutation("操作未保存，已撤回本次本地改动，但重新同步失败");
     }
   }
 
   function toggleFavorite(siteId: number) {
-    const next = !favorites.has(siteId);
-    update((current) => ({ ...current, favorites: next ? [...current.favorites, siteId] : current.favorites.filter((id) => id !== siteId) }));
-    void commit(() => setFavorite(siteId, next), next ? "已收藏" : "已取消收藏");
+    if (!data) return;
+    const ledger = ensureLedgerIdentity(ledgerRef.current, identityKey);
+    const next = !readEffectiveFavorite(data, ledger, siteId);
+    const started = beginFavoriteOp(ledger, data, siteId, next);
+    ledgerRef.current = started.ledger;
+    update(started.patch, identityKey);
+    void commitOptimistic(started.op, () => setFavorite(siteId, next), next ? "已收藏" : "已取消收藏");
   }
 
   function reorder(groupId: number, ids: number[]) {
-    update((current) => applySiteOrder(current, groupId, ids));
-    void commit(() => reorderSites(groupId, ids));
+    if (!data) return;
+    const ledger = ensureLedgerIdentity(ledgerRef.current, identityKey);
+    const started = beginSiteOrderOp(ledger, data, groupId, ids);
+    ledgerRef.current = started.ledger;
+    update(started.patch, identityKey);
+    void commitOptimistic(started.op, () => reorderSites(groupId, ids));
   }
 
   function moveGroup(groupId: number, delta: number) {
-    const ids = groups.map((group) => group.id);
+    if (!data) return;
+    const ledger = ensureLedgerIdentity(ledgerRef.current, identityKey);
+    const ids = readEffectiveGroupOrder(data, ledger);
     const next = moveId(ids, groupId, ids.indexOf(groupId) + delta);
     if (next === ids) return;
-    update((current) => applyGroupOrder(current, next));
-    void commit(() => reorderGroups(next));
+    const started = beginGroupOrderOp(ledger, data, next);
+    ledgerRef.current = started.ledger;
+    update(started.patch, identityKey);
+    void commitOptimistic(started.op, () => reorderGroups(next));
   }
 
-  function editorDone(message: string) {
-    setEditor(null);
+  function editorDone(token: number, openedBy: string, message: string) {
+    setEditor((current) => closeEditorByToken(current, token));
+    if (identityKeyRef.current !== openedBy) return;
     toast(message);
-    void reload({ silent: true }).catch(() => toast("已保存，但刷新列表失败，请手动刷新页面。", "error"));
+    void syncAfterMutation("已保存，但刷新列表失败，当前显示可能不是最新状态");
   }
 
   const groupSections = view?.sections.filter((section) => section.kind === "group") ?? [];
   const firstGroupId = groups[0]?.id;
   const lastGroupId = groups[groups.length - 1]?.id;
+  const emptyState = view ? resolveNavigationEmptyState(view, isAdmin) : "none";
 
   let content;
   if (state.status === "loading" || !session) {
@@ -155,20 +277,20 @@ export function NavigationPage() {
         <button className="btn" type="button" onClick={() => void reload()}><RotateCw />重试</button>
       </div>
     );
-  } else if (view && view.sections.length === 0) {
-    content = view.query ? (
+  } else if (view && emptyState !== "none") {
+    content = emptyState === "search" ? (
       <div className="nav-empty">
         <SearchX aria-hidden="true" />
         <strong>没有找到和「{query.trim()}」有关的站点</strong>
         <p>换个短一点的关键词，或者清空筛选。</p>
         <button className="btn" type="button" onClick={() => setQuery("")}>清空筛选</button>
       </div>
-    ) : isAdmin ? (
+    ) : emptyState === "admin-no-groups" ? (
       <div className="nav-empty">
         <FolderPlus aria-hidden="true" />
         <strong>还没有分类</strong>
         <p>先新建一个分类，再往里添加站点。</p>
-        <button className="btn-primary" type="button" onClick={() => setEditor({ kind: "group" })}><FolderPlus />新建分类</button>
+        <button className="btn-primary" type="button" onClick={() => openEditor({ kind: "group" })}><FolderPlus />新建分类</button>
       </div>
     ) : (
       <div className="nav-empty">
@@ -194,16 +316,16 @@ export function NavigationPage() {
             canReorder={!view.query && section.kind === "group"}
             isFirstGroup={section.group?.id === firstGroupId}
             isLastGroup={section.group?.id === lastGroupId}
-            onEditSite={(site) => setEditor({ kind: "site", site })}
-            onAddSite={(groupId) => setEditor({ kind: "site", groupId })}
-            onEditGroup={(group) => setEditor({ kind: "group", group })}
+            onEditSite={(site) => openEditor({ kind: "site", site })}
+            onAddSite={(groupId) => openEditor({ kind: "site", groupId })}
+            onEditGroup={(group) => openEditor({ kind: "group", group })}
             onMoveGroup={moveGroup}
             onToggleFavorite={toggleFavorite}
             onReorder={reorder}
           />
         ))}
         {editing && !view.query && (
-          <button className="home-add-group" type="button" onClick={() => setEditor({ kind: "group" })}><FolderPlus />新建分类</button>
+          <button className="home-add-group" type="button" onClick={() => openEditor({ kind: "group" })}><FolderPlus />新建分类</button>
         )}
       </>
     );
@@ -214,6 +336,16 @@ export function NavigationPage() {
       <h1 className="sr-only">{siteConfig.siteTitle}</h1>
       {editing && (
         <p className="site-container home-edit-hint">编辑中：点卡片修改内容，拖动卡片或用方向键调整顺序，点星标收藏。改动会立即保存。</p>
+      )}
+      {syncError && state.status === "ready" && (
+        <div className="site-container home-sync-wrap">
+          <div className="home-sync-alert" role="alert">
+            <p>{syncError}</p>
+            <button className="btn" type="button" disabled={retryingSync} onClick={() => void retrySync()}>
+              <RotateCw />{retryingSync ? "正在同步…" : "重试同步"}
+            </button>
+          </div>
+        </div>
       )}
       <div className="site-container home-layout">
         <aside className="home-index">
@@ -226,18 +358,31 @@ export function NavigationPage() {
             editing={editing}
             onQueryChange={setQuery}
             onSelect={setActiveKey}
-            onAddGroup={() => setEditor({ kind: "group" })}
+            onAddGroup={() => openEditor({ kind: "group" })}
           />
         </aside>
         <div className="home-sections">{content}</div>
       </div>
 
-      {editor?.kind === "site" && (
-        <SiteEditor site={editor.site} groups={groups} defaultGroupId={editor.groupId ?? groupSections[0]?.group?.id}
-          onClose={() => setEditor(null)} onDone={editorDone} onUnauthorized={handleUnauthorized} />
+      {activeEditor?.kind === "site" && (
+        <SiteEditor
+          key={activeEditor.token}
+          site={activeEditor.site}
+          groups={groups}
+          defaultGroupId={activeEditor.groupId ?? groupSections[0]?.group?.id}
+          onClose={() => closeEditor(activeEditor.token)}
+          onDone={(message) => editorDone(activeEditor.token, activeEditor.identityKey, message)}
+          onUnauthorized={handleUnauthorized}
+        />
       )}
-      {editor?.kind === "group" && (
-        <GroupEditor group={editor.group} onClose={() => setEditor(null)} onDone={editorDone} onUnauthorized={handleUnauthorized} />
+      {activeEditor?.kind === "group" && (
+        <GroupEditor
+          key={activeEditor.token}
+          group={activeEditor.group}
+          onClose={() => closeEditor(activeEditor.token)}
+          onDone={(message) => editorDone(activeEditor.token, activeEditor.identityKey, message)}
+          onUnauthorized={handleUnauthorized}
+        />
       )}
     </div>
   );

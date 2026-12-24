@@ -197,7 +197,7 @@ test('OAuth callback rejects mismatched, tampered, absent or expired state and h
   const tamperedCookie = flow.cookie + 'a';
   assert.equal((await app.callback(flow, { cookie: tamperedCookie })).location, '/?loginError=STATE_MISMATCH');
   assert.equal((await app.callback(flow, { cookie: '' })).location, '/?loginError=STATE_MISMATCH');
-  assert.equal((await app.callback(flow, { error: 'access_denied' })).location, '/?loginError=ACCESS_DENIED');
+  assert.equal((await app.callback(flow, { error: 'access_denied' })).location, '/folder?q=%E5%AF%BC%E8%88%AA&loginError=ACCESS_DENIED#part');
   app.advance(10 * 60 * 1000);
   assert.equal((await app.callback(flow)).location, '/?loginError=STATE_MISMATCH');
   assert.equal(app.provider.tokenCalls, 0);
@@ -221,7 +221,7 @@ test('OAuth requires navi:use or navi:manage from /api/identity/me and rejects i
   for (const status of [200, 403]) {
     app.provider.identityStatus = status;
     const result = await app.callback(await app.start());
-    assert.equal(result.location, '/?loginError=MISSING_PERMISSION');
+    assert.equal(result.location, '/folder?q=%E5%AF%BC%E8%88%AA&loginError=MISSING_PERMISSION#part');
     assert.equal(result.cookie, undefined);
   }
   assert.equal(app.database.prepare('SELECT COUNT(*) AS n FROM sessions').get().n, 0);
@@ -277,7 +277,7 @@ test('viewer can upgrade to admin via scope=manage and keeps viewer session if m
 
   // Requesting manage when Blog only grants navi:use fails with MISSING_PERMISSION and preserves the viewer session.
   const deniedUpgrade = await app.callback(await app.start('/', 'manage'), { sessionCookie: viewerLogin.cookie });
-  assert.equal(deniedUpgrade.location, '/?loginError=MISSING_PERMISSION');
+  assert.equal(deniedUpgrade.location, '/?loginError=MISSING_PERMISSION&loginScope=manage');
   assert.equal(deniedUpgrade.cookie, undefined);
   assert.equal((await app.get(sessionPath, viewerLogin.cookie)).data.role, 'viewer');
 
@@ -366,6 +366,7 @@ test('an unreachable blog keeps the session while denying private reads and writ
   const { cookie } = await app.loginBlog('/');
   app.advance(5 * 60 * 1000 + 1);
   app.provider.disconnect = true;
+  assert.equal((await app.get(sessionPath, cookie)).data.blogUnavailable, true);
   const publicNav = await app.get(navigationPath, cookie);
   assert.equal(publicNav.response.status, 200);
   assert.equal(publicNav.data.visibility, 'public');

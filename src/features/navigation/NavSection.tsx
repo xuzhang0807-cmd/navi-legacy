@@ -65,6 +65,7 @@ export function NavSection({ section, groupOf, showPrivacy, editing, canConfigur
   }
 
   const titleId = `${section.key}-title`;
+  const showAddCard = Boolean(group) && (editing || (canConfigure && section.sites.length === 0));
   return (
     <section className={`nav-section${section.kind === "favorites" ? " is-favorites" : ""}`} id={section.key} aria-labelledby={titleId}>
       <header className="nav-section-head">
@@ -80,7 +81,7 @@ export function NavSection({ section, groupOf, showPrivacy, editing, canConfigur
           </div>
         )}
       </header>
-      {section.sites.length > 0 || (editing && group) ? (
+      {section.sites.length > 0 || showAddCard ? (
         <div className="nav-grid">
           {section.sites.map((site, index) => {
             const owner = groupOf(site);
@@ -101,7 +102,7 @@ export function NavSection({ section, groupOf, showPrivacy, editing, canConfigur
               />
             );
           })}
-          {editing && group && (
+          {showAddCard && group && (
             <button className="nav-add" type="button" onClick={() => onAddSite(group.id)}><Plus />添加站点</button>
           )}
         </div>

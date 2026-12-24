@@ -1,7 +1,7 @@
 import { HttpError } from '../../http/errors.js';
-import { clientAddress, cookie, readJson } from '../../http/request.js';
+import { BACKUP_IMPORT_BYTES, clientAddress, cookie, readJson } from '../../http/request.js';
 import { json, noContent, redirect, setCookie } from '../../http/response.js';
-import { stateLifetime } from '../../services/blog-oauth.js';
+import { loginErrorLocation, stateLifetime } from '../../services/blog-oauth.js';
 import { requireOwner } from '../../services/auth.js';
 import { positiveId } from '../../services/navigation-validation.js';
 
@@ -39,10 +39,17 @@ export function createV1Routes(config, auth, navigation, siteConfig) {
       } },
     }],
     [/^\/auth\/blog\/start$/, {
-      GET: { handle({ query }) {
+      GET: { handle({ query, request }) {
         const requestedScope = query.has('scope') ? queryValue(query, 'scope') : 'use';
-        const login = auth.startBlog(queryValue(query, 'returnTo'), requestedScope);
-        return flow(redirect(login.location), login.stateCookie, stateLifetime);
+        const target = queryValue(query, 'returnTo');
+        try {
+          const login = auth.startBlog(target, requestedScope);
+          return flow(redirect(login.location), login.stateCookie, stateLifetime);
+        } catch (error) {
+          if (request.headers['sec-fetch-mode'] !== 'navigate' && !request.headers.accept?.includes('text/html')) throw error;
+          const code = error.code === 'BLOG_LOGIN_DISABLED' ? error.code : 'LOGIN_FAILED';
+          return redirect(loginErrorLocation(target, config.publicOrigin, code, requestedScope));
+        }
       } },
     }],
     [/^\/auth\/blog\/callback$/, {
@@ -103,7 +110,7 @@ export function createV1Routes(config, auth, navigation, siteConfig) {
     [/^\/export$/, { GET: owner(() => json(navigation.export(), 200, {
       'Content-Disposition': 'attachment; filename=navi-backup.json',
     })) }],
-    [/^\/import$/, { POST: owner(({ body }) => json(navigation.import(body)), true) }],
+    [/^\/import$/, { POST: { ...owner(({ body }) => json(navigation.import(body)), true), bodyLimit: BACKUP_IMPORT_BYTES } }],
   ];
 
   return async context => {
@@ -118,10 +125,10 @@ export function createV1Routes(config, auth, navigation, siteConfig) {
     }
     const write = writes.has(request.method);
     if (write && !sameOrigin) throw new HttpError(403, 'ORIGIN_FORBIDDEN', '请求来源不受信任');
-    const body = write ? await readJson(request, selected.body) : undefined;
     const currentSession = cookie(request, sessionCookie);
     if (selected.access) context.viewer = await auth.viewer(currentSession);
     if (selected.access === 'owner') requireOwner(context.viewer, write);
+    const body = write ? await readJson(request, selected.body, selected.bodyLimit) : undefined;
     const segment = pattern.exec(path)[1];
     return selected.handle({ ...context, currentSession, body, id: segment === undefined ? undefined : pathId(segment) });
   };

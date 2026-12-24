@@ -30,6 +30,14 @@ function returnPath(value, origin) {
   }
 }
 
+export function loginErrorLocation(target, origin, code, scope) {
+  const url = new URL(returnPath(target, origin), origin);
+  url.searchParams.set('loginError', code);
+  url.searchParams.delete('loginScope');
+  if (scope === 'manage') url.searchParams.set('loginScope', 'manage');
+  return url.pathname + url.search + url.hash;
+}
+
 export function createBlogOAuth(config, now, request) {
   const { oauth } = config;
   if (!oauth) return null;
@@ -146,8 +154,8 @@ export function createBlogOAuth(config, now, request) {
       });
       return { location: `${oauth.issuer}/oauth/authorize?${query}`, stateCookie: `${encoded}.${sign(encoded)}` };
     },
-    async callback({ cookie, state, code, error }) {
-      const flow = stateFrom(cookie, state);
+    stateFrom,
+    async callback(flow, { code, error }) {
       if (!flow) throw new BlogError('STATE_MISMATCH');
       if (error || !code) throw new BlogError(error === 'access_denied' ? 'ACCESS_DENIED' : 'LOGIN_FAILED');
       const issued = await tokens({

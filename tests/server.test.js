@@ -74,8 +74,19 @@ test('blog integration keeps exact snake_case fields, authorization semantics an
   const { database, api, login } = await navi(t);
   seedNavigation(database);
   await login();
-  for (const headers of [{}, { 'X-Blog-Authenticated': 'true', 'X-User-ID': 'admin' }]) {
-    const result = await api(integrationPath, { headers, authenticated: true });
+  database.exec(`
+    DELETE FROM owner_favorites;
+    INSERT INTO owner_favorites (site_id, created_at) VALUES
+      (10, '2026-01-01 00:00:01'),
+      (20, '2026-01-01 00:00:02'),
+      (11, '2026-01-01 00:00:03');
+  `);
+  for (const [headers, authenticated] of [
+    [{}, false],
+    [{}, true],
+    [{ 'X-Blog-Authenticated': 'true', 'X-User-ID': 'admin' }, true],
+  ]) {
+    const result = await api(integrationPath, { headers, authenticated });
     assert.equal(result.response.status, 200);
     assert.equal(result.response.headers.get('cache-control'), 'private, no-store');
     assert.deepEqual(result.data, {
@@ -86,11 +97,13 @@ test('blog integration keeps exact snake_case fields, authorization semantics an
         }] },
         { id: 3, name: 'Empty group', order_num: 3, is_public: 1, sites: [] },
       ],
+      favorites: [],
       visibility: 'public',
     });
   }
   const { data } = await api(integrationPath, { headers: integrationHeaders });
   assert.equal(data.visibility, 'private');
+  assert.deepEqual(data.favorites, [11, 20, 10]);
   assert.deepEqual(data.groups.map(group => group.id), [2, 1, 3]);
   assert.deepEqual(data.groups.flatMap(group => group.sites).map(site => site.id), [20, 11, 10]);
   assert.ok(data.groups.flatMap(group => group.sites).every(site => !Object.hasOwn(site, 'notes')));
@@ -463,6 +476,12 @@ test('health, SPA fallback, security and cache headers and static traversal oper
   assert.deepEqual((await api('/healthz')).data, { ok: true });
   assert.equal((await api('/healthz', { method: 'HEAD' })).data, '');
   const spa = await api('/nested/client/route');
+  assert.equal(spa.response.status, 404);
+  for (const path of ['/', '/search', '/Navigation/', '/navigation?filter=a']) {
+    const page = await api(path);
+    assert.equal(page.response.status, 200);
+    assert.equal(page.data, spa.data);
+  }
   assert.match(spa.data, /Navi test/);
   assert.equal(spa.response.headers.get('cache-control'), 'no-store');
   assert.equal(spa.response.headers.get('x-content-type-options'), 'nosniff');
@@ -488,4 +507,30 @@ test('health, SPA fallback, security and cache headers and static traversal oper
   await rm(join(assets, 'index.html'));
   await symlink(outside, join(assets, 'index.html'));
   assert.equal((await api('/another/client/route')).response.status, 403);
+});
+
+test('large navigation backups round-trip only through the owner import endpoint', async t => {
+  const app = await navi(t);
+  await app.login();
+  const backup = (await app.api('/api/v1/export', { authenticated: true })).data;
+  const body = JSON.stringify(backup).padEnd(32 * 1024 * 1024);
+  const { session } = await app.login();
+  const headers = { Origin: 'http://localhost:5173', 'Content-Type': 'application/json', Cookie: session };
+  const send = (options, overrides) => app.request('/api/v1/import', {
+    method: 'POST', headers: { ...headers, ...overrides }, ...options,
+  });
+  assert.equal((await send({ body })).status, 200);
+  assert.equal((await send({ chunks: [body, ' '] })).status, 413);
+  // Invalid JSON must never be read before admission checks.
+  assert.equal((await send({ body: '{' }, { Cookie: '' })).status, 401);
+  assert.equal((await send({ body: '{' }, { Origin: 'https://elsewhere.example' })).status, 403);
+});
+
+test('disabled OAuth start returns a retry location for HTML navigation and JSON for API clients', async t => {
+  const app = await navi(t);
+  const path = '/api/v1/auth/blog/start?returnTo=%2Fnavigation%23favorites';
+  const html = await app.api(path, { headers: { Accept: 'text/html' } });
+  assert.equal(html.response.status, 302);
+  assert.equal(html.response.headers.get('location'), '/navigation?loginError=BLOG_LOGIN_DISABLED#favorites');
+  expectError(await app.api(path, { headers: { Accept: 'application/json' } }), 404, 'BLOG_LOGIN_DISABLED');
 });

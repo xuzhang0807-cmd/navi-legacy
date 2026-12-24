@@ -130,7 +130,7 @@ docker compose up -d --build --wait
 
 迁移按编号记录在 `schema_migrations`。首次升级按 `AUTH_USERNAME` 将旧站长收藏复制到 `owner_favorites`。旧偏好、设备收藏及访问记录保留在 SQLite 中。用升级前后的副本对比分组、站点和收藏计数，并验证匿名接口的可见范围。D1 SQL 与 SQLite 快照含私密内容，保存在忽略目录或受保护备份。本地 SQLite 可通过 `node:sqlite` 的 `backup()` 生成包含 WAL 数据的一致快照。
 
-API v1 导出的 JSON 包含 `version`、`exportDate`、`groups`、`sites` 和 `favorites`。导入在事务内替换导航和收藏，旧 JSON 缺少可见标记的条目按私密处理。API 导入受 1 MiB 限制。数据较大或旧字段超出当前校验范围时，用 SQLite 快照迁移。
+API v1 导出的 JSON 包含 `version`、`exportDate`、`groups`、`sites` 和 `favorites`。导入在事务内替换导航和收藏，旧 JSON 缺少可见标记的条目按私密处理。站长可在网页恢复不超过 32 MiB 的 JSON 备份。Node 和 Nginx 示例只对 `POST /api/v1/import` 放宽上限，其余写接口仍为 1 MiB。导出文件超过上限时，请在源站另做 SQLite 一致快照，按上文的数据卷迁移步骤恢复。
 
 ## 打包代码与本地站点数据
 

@@ -1,6 +1,6 @@
 import { createHmac, hkdfSync } from 'node:crypto';
 import { HttpError } from '../http/errors.js';
-import { createBlogOAuth, blogFailure } from './blog-oauth.js';
+import { createBlogOAuth, blogFailure, loginErrorLocation } from './blog-oauth.js';
 import { equalSecret, opaqueId, sha256 } from './crypto.js';
 
 const regularLifetime = 12 * 60 * 60;
@@ -100,6 +100,7 @@ export function createAuthService(config, store, now, request) {
         role: viewer.role,
         user: viewer.user,
         loginMethods,
+        ...(viewer.blogUnavailable ? { blogUnavailable: true } : {}),
         ...(viewer.blogRole ? { blogRole: viewer.blogRole } : {}),
         ...(blog ? { blogLogoutUrl: blog.logoutUrl } : {}),
       };
@@ -162,9 +163,10 @@ export function createAuthService(config, store, now, request) {
     },
     async finishBlog(flow, previousCookie) {
       if (!blog) return { location: '/?loginError=LOGIN_FAILED' };
+      const verified = blog.stateFrom(flow.cookie, flow.state);
       let result;
       try {
-        result = await blog.callback(flow);
+        result = await blog.callback(verified, flow);
         return {
           ...issue('blog', result.name, extendedLifetime, previousCookie, {
             role: result.role,
@@ -179,7 +181,7 @@ export function createAuthService(config, store, now, request) {
         const failure = blogFailure(error);
         if (!failure) console.error('Navi blog login failed.', error.code || error.name);
         const code = !failure || failure === 'TOKEN_REJECTED' ? 'LOGIN_FAILED' : failure;
-        return { location: `/?loginError=${code}` };
+        return { location: loginErrorLocation(verified?.returnTo, config.publicOrigin, code, verified?.requestedScope) };
       }
     },
     async logout(cookie) {

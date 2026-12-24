@@ -9,17 +9,19 @@
     <title>KazeRush</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <script>
-      // 在首屏渲染前应用已保存的主题，避免亮暗闪烁。键名与 shared/theme/ThemeProvider.tsx 一致。
+      // 在首屏渲染前应用已保存的主题，避免亮暗闪烁：先看本机选择，再看上次的站点默认主题。
+      // 键名与 shared/theme/ThemeProvider.tsx、shared/config/site-config-cache.ts 一致。
       try {
-        var theme = localStorage.getItem("navi.theme");
+        var theme = localStorage.getItem("navi.theme")
+          || JSON.parse(localStorage.getItem("navi.site-config") || "{}").defaultTheme;
         if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
       } catch (error) {}
     </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Noto+Serif+SC:wght@600;700&display=swap" />
-    <script type="module" crossorigin src="/assets/index-BP8U_v8I.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-BC8Sd053.css">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Noto+Serif+SC:wght@600;700&display=optional" />
+    <script type="module" crossorigin src="/assets/index-BuV8QzTO.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-oj51HKkY.css">
   </head>
   <body>
     <div id="root"></div>

@@ -1,55 +1,65 @@
-/* ---------- 卡片：磨砂层次 + 3D 透视倾斜 + 光学色差 ---------- */
+/* ---------- 卡片：半透明层次 + 3D 透视倾斜 + 光学色差 ---------- */
 .nav-grid {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 168px), 1fr)); gap: 11px;
-  perspective: 1100px;
 }
 .is-editing-page .nav-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 184px), 1fr)); }
 
+/* 外框：占位 + 接收悬停，自身绝不位移（见 NavCard.tsx） */
 .nav-card {
-  --rx: 0deg;
-  --ry: 0deg;
-  --mx: 50%;
-  --my: 50%;
-  --dx: 0px;
-  --dy: 0px;
   --card-h: 220;
+  position: relative; min-width: 0; height: 94px;
+  /* 恢复时稍等一下：滑过卡片间的缝隙不会让整组明暗跳动 */
+  transition: opacity .26s ease .18s;
+}
+.nav-card:hover, .nav-card:has(:focus-visible) { z-index: 4; }
+.nav-card.is-dragging { opacity: .4; transition-delay: 0s; }
+/* 点击后的开场（card-burst.ts）：浮起时盖过其他卡片，粉碎时由画布接手 */
+.nav-card[data-launch] { z-index: 20; }
+.nav-card[data-launch] .nav-card-face { will-change: auto; }
+.nav-card[data-launch] .nav-card-face::before, .nav-card[data-launch] .nav-card-chroma { opacity: 1; }
+/* 粉粒快照里没有这些装饰，浮起时先淡出，切换到画布时才不会突然少一块 */
+.nav-card.is-tiltable[data-launch] :is(.nav-card-glare, .nav-card-gear, .nav-card-lock) { opacity: 0; }
+.nav-card[data-launch="burst"] .nav-card-face { opacity: 0; transition: none; }
+.card-burst { position: fixed; z-index: 45; pointer-events: none; }
 
-  position: relative; display: flex; flex-direction: column; justify-content: center; gap: 6px;
-  min-width: 0; height: 94px; padding: 13px 14px;
+/* 卡面：所有外观和动作都在这里。卡片数量多，不用 backdrop-filter（每张都要逐帧重算背景） */
+.nav-card-face {
+  position: relative; isolation: isolate; height: 100%;
+  display: flex; flex-direction: column; justify-content: center; gap: 6px; padding: 13px 14px;
   border: 1px solid var(--glass-border); border-radius: var(--radius-card);
   background:
     linear-gradient(150deg, hsl(var(--card-h) 74% 62% / .11), transparent 54%),
-    color-mix(in srgb, var(--card-solid) 82%, transparent);
-  backdrop-filter: blur(22px) saturate(185%);
-  -webkit-backdrop-filter: blur(22px) saturate(185%);
+    color-mix(in srgb, var(--card-solid) 92%, transparent);
   color: var(--fg);
   box-shadow:
     inset 0 1px 0 var(--glass-border),
     0 12px 28px -14px rgb(5 10 24 / .36);
+  /* 抬起用 translate/scale 过渡；倾斜用 transform，由脚本逐帧缓动，不再叠加过渡 */
   transition:
-    transform .36s cubic-bezier(.22, 1, .36, 1),
-    box-shadow .28s ease,
+    translate .36s cubic-bezier(.22, 1, .36, 1),
+    scale .36s cubic-bezier(.22, 1, .36, 1),
     border-color .2s ease,
-    background-color .2s ease,
-    opacity .26s ease,
-    filter .26s ease;
+    background-color .2s ease;
 }
+.nav-card.is-tiltable .nav-card-face { will-change: transform; }
 
-.nav-card.is-tiltable:hover,
-.nav-card[data-tilting="true"] {
-  will-change: transform;
+/* 悬停阴影单独一层，只改透明度，避免逐帧重绘大面积阴影 */
+.nav-card-face::before {
+  content: ""; position: absolute; inset: -1px; z-index: -1; border-radius: inherit; pointer-events: none;
+  box-shadow:
+    -3px 0 22px -6px var(--chroma-cyan),
+    3px 0 22px -6px var(--chroma-magenta),
+    0 24px 44px -16px rgb(4 8 22 / .56);
+  opacity: 0;
+  transition: opacity .28s ease;
 }
 
 /* 焦点聚光：悬停某张卡片时，同组其他卡片轻柔退让，让视线精准锁定当前卡片 */
 @media (hover: hover) and (pointer: fine) {
   .nav-grid:has(.nav-card.is-tiltable:hover) .nav-card.is-tiltable:not(:hover) {
-    opacity: .76;
-    filter: saturate(.86);
+    opacity: .76; transition-delay: 0s;
   }
-}
-
-.nav-card[data-tilting="true"] {
-  transition: transform .08s linear, box-shadow .16s ease, border-color .16s ease;
+  .nav-card.is-tiltable:hover { transition-delay: 0s; }
 }
 
 /* 光学色差流光边框（仅外缘 1.5px，悬停浮现） */
@@ -70,44 +80,43 @@
   transition: opacity .24s ease;
 }
 
-/* 指针跟随虹彩高光 */
+/* 指针跟随虹彩高光：光斑是固定图案，只平移不重绘 */
 .nav-card-glare {
-  position: absolute; inset: 0; z-index: 0; border-radius: inherit; pointer-events: none;
-  background:
-    radial-gradient(
-      170px circle at var(--mx) var(--my),
-      rgb(255 255 255 / .32),
-      hsl(var(--card-h) 86% 64% / .12) 38%,
-      transparent 72%
-    );
+  position: absolute; inset: 0; z-index: 0; overflow: hidden; border-radius: inherit; pointer-events: none;
   opacity: 0;
   transition: opacity .22s ease;
 }
-
-.nav-card:hover, .nav-card:focus-within {
-  z-index: 4;
-  border-color: color-mix(in srgb, var(--accent) 52%, var(--glass-border));
-  background:
-    linear-gradient(150deg, hsl(var(--card-h) 80% 62% / .16), transparent 56%),
-    color-mix(in srgb, var(--card-solid) 94%, transparent);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / .8),
-    calc(var(--dx) * -1.4 - 2px) calc(var(--dy) * -1.2) 22px -6px var(--chroma-cyan),
-    calc(var(--dx) * 1.4 + 2px) calc(var(--dy) * 1.2) 22px -6px var(--chroma-magenta),
-    0 24px 44px -16px rgb(4 8 22 / .56);
+.nav-card-glare::before {
+  content: ""; position: absolute; left: 50%; top: 50%; width: 340px; height: 340px; margin: -170px 0 0 -170px;
+  background: radial-gradient(
+    170px circle,
+    rgb(255 255 255 / .32),
+    hsl(var(--card-h) 86% 64% / .12) 38%,
+    transparent 72%
+  );
+  transform: translate(var(--gx, 0px), var(--gy, 0px));
 }
-.nav-card:hover .nav-card-chroma, .nav-card:focus-within .nav-card-chroma { opacity: 1; }
-.nav-card:hover .nav-card-glare, .nav-card:focus-within .nav-card-glare { opacity: 1; }
+
+.nav-card:hover .nav-card-face, .nav-card:has(:focus-visible) .nav-card-face {
+  border-color: color-mix(in srgb, var(--accent) 52%, var(--glass-border));
+  background-color: color-mix(in srgb, var(--card-solid) 96%, transparent);
+}
+.nav-card:hover .nav-card-face::before, .nav-card:has(:focus-visible) .nav-card-face::before,
+.nav-card:hover .nav-card-chroma, .nav-card:has(:focus-visible) .nav-card-chroma,
+.nav-card:hover .nav-card-glare, .nav-card:has(:focus-visible) .nav-card-glare { opacity: 1; }
 
 @media (hover: hover) and (pointer: fine) {
-  .nav-card.is-tiltable:hover {
-    transform: perspective(860px) rotateX(var(--rx)) rotateY(var(--ry)) translateY(-7px) scale3d(1.036, 1.036, 1.036);
+  .nav-card.is-tiltable .nav-card-face {
+    transform: perspective(860px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
   }
+  .nav-card.is-tiltable:hover .nav-card-face { translate: 0 -7px; scale: 1.036; }
+  /* 卡面抬起后，外框底部露出的窄条仍然可以点击。直接延长链接本身，不能用悬停时才出现的伪元素：
+     指针从伪元素上离开时浏览器不派发 pointerout，React 收不到离开事件，卡片会一直歪着 */
+  .nav-card.is-tiltable:hover .nav-card-hit { bottom: -10px; }
 }
-.nav-card:focus-within { transform: translateY(-4px); }
-.nav-card.is-private { border-style: dashed; }
-.nav-card.is-dragging { opacity: .4; }
-.nav-card.is-over { border-color: var(--accent); border-style: solid; box-shadow: 0 0 0 3px var(--accent-soft); }
+.nav-card:has(:focus-visible):not(:hover) .nav-card-face { translate: 0 -4px; }
+.nav-card.is-private .nav-card-face { border-style: dashed; }
+.nav-card.is-over .nav-card-face { border-color: var(--accent); border-style: solid; box-shadow: 0 0 0 3px var(--accent-soft); }
 
 .nav-card-hit { position: absolute; inset: 0; z-index: 2; padding: 0; border: 0; border-radius: inherit; background: transparent; }
 .nav-card-hit:focus-visible { outline-offset: 3px; }
@@ -115,7 +124,7 @@
 .nav-card-head {
   position: relative; z-index: 1; display: flex; align-items: center; gap: 9px; min-width: 0; min-height: 26px;
 }
-.nav-card.is-editing { justify-content: flex-start; }
+.nav-card.is-editing .nav-card-face { justify-content: flex-start; }
 .nav-card.is-editing .nav-card-note { padding-right: 58px; }
 .nav-card-head h3 {
   flex: 1; min-width: 0; overflow: hidden; font-size: 14px; font-weight: 600; line-height: 1.4;
@@ -154,12 +163,14 @@
 }
 .nav-card-gear svg { width: 15px; height: 15px; }
 .nav-card-gear:hover { border-color: var(--accent); color: var(--fg); }
-.nav-card:hover .nav-card-gear, .nav-card:focus-within .nav-card-gear { opacity: 1; transform: scale(1); }
-.nav-card.has-gear:hover .nav-card-head, .nav-card.has-gear:focus-within .nav-card-head { padding-right: 26px; }
-.nav-card.has-gear:hover .nav-card-lock span, .nav-card.has-gear:focus-within .nav-card-lock span { display: none; }
+.nav-card:hover .nav-card-gear, .nav-card:has(:focus-visible) .nav-card-gear { opacity: 1; transform: scale(1); }
+/* 齿轮直接盖在右上角，不挤动标题；锁标记原位淡出让出位置 */
+.nav-card.has-gear .nav-card-lock { transition: opacity .15s ease; }
+.nav-card.has-gear:hover .nav-card-lock, .nav-card.has-gear:has(:focus-visible) .nav-card-lock { opacity: 0; }
 @media (hover: none) {
   .nav-card-gear { opacity: 1; transform: none; }
   .nav-card.has-gear .nav-card-head { padding-right: 26px; }
+  .nav-card.has-gear .nav-card-lock { opacity: 1; }
   .nav-card.has-gear .nav-card-lock span { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .nav-card-gear { transition: none; transform: none; } }
@@ -183,9 +194,9 @@
 .site-icon.is-text.is-long { font-size: 11px; }
 
 .nav-add {
-  display: flex; align-items: center; justify-content: center; gap: 6px; height: 96px;
+  display: flex; align-items: center; justify-content: center; gap: 6px; height: 94px;
   border: 1px dashed var(--border-strong); border-radius: var(--radius-card);
-  background: color-mix(in srgb, var(--glass-bg) 55%, transparent); backdrop-filter: blur(12px);
+  background: color-mix(in srgb, var(--card-solid) 62%, transparent);
   color: var(--muted); font-size: 13px;
 }
 .nav-add svg { width: 16px; height: 16px; }
@@ -195,15 +206,19 @@
   .nav-grid, .is-editing-page .nav-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .nav-card, .nav-card:hover, .nav-card:focus-within, .nav-card.is-tiltable:hover { transform: none; }
+  .nav-card .nav-card-face, .nav-card.is-tiltable:hover .nav-card-face, .nav-card:has(:focus-visible):not(:hover) .nav-card-face {
+    transform: none; translate: none; scale: none;
+  }
   .nav-card.is-tiltable:hover .site-icon { transform: none; }
   .nav-card.is-tiltable:hover .nav-card-head h3 { text-shadow: none; }
 }
 
 /* ---------- 加载与空态：导航页和搜索页共用 ---------- */
-.nav-skeleton { display: grid; gap: 14px; }
+/* 晚一点再淡入：数据很快返回时不闪骨架屏 */
+.nav-skeleton { display: grid; gap: 14px; animation: nav-skeleton-in .2s ease .15s backwards; }
+@keyframes nav-skeleton-in { from { opacity: 0; } }
 .nav-skeleton-title { width: 120px; height: 24px; border-radius: 6px; background: var(--panel); }
-.nav-skeleton-card { height: 96px; border-radius: var(--radius-card); background: var(--panel); animation: nav-skeleton-pulse 1.4s ease-in-out infinite; }
+.nav-skeleton-card { height: 94px; border-radius: var(--radius-card); background: var(--panel); animation: nav-skeleton-pulse 1.4s ease-in-out infinite; }
 @keyframes nav-skeleton-pulse { 50% { opacity: .55; } }
 
 .nav-empty { display: grid; justify-items: center; gap: 8px; padding: 64px 16px; color: var(--muted); text-align: center; }
@@ -219,14 +234,12 @@
 .nav-empty .btn, .nav-empty .btn-primary { margin-top: 6px; }
 
 /* ---------- 分类区块 ---------- */
-.nav-section { display: grid; gap: 14px; scroll-margin-top: 24px; }
+.nav-section { display: grid; gap: 14px; scroll-margin-top: calc(var(--header-offset, var(--header-height)) + 20px); }
 .nav-section-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .site-shell.has-bg .nav-section-head {
   padding: 6px 14px; border-radius: 12px;
   border: 1px solid var(--glass-border);
-  background: color-mix(in srgb, var(--card-solid) 74%, transparent);
-  backdrop-filter: blur(16px) saturate(175%);
-  -webkit-backdrop-filter: blur(16px) saturate(175%);
+  background: color-mix(in srgb, var(--card-solid) 90%, transparent);
   box-shadow: 0 8px 22px -14px rgb(5 10 24 / .36);
 }
 .nav-section-head h2 {
@@ -243,24 +256,30 @@
 .site-shell.has-bg .nav-section-empty {
   justify-self: start; padding: 8px 14px; border-radius: 10px;
   border: 1px solid var(--glass-border);
-  background: color-mix(in srgb, var(--card-solid) 80%, transparent);
-  backdrop-filter: blur(16px);
+  background: color-mix(in srgb, var(--card-solid) 86%, transparent);
 }
 
 /* ---------- 目录 ---------- */
 .nav-index { display: grid; gap: 14px; }
+/* 目录比窗口高时在自己内部滚动，底部不会伸到屏幕外 */
+@media (min-width: 861px) {
+  .nav-index {
+    grid-template-rows: auto minmax(0, 1fr);
+    max-height: calc(100dvh - var(--header-offset, var(--header-height)) - 32px);
+  }
+  .nav-toc { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+}
 .site-shell.has-bg .nav-index {
   padding: 14px; border-radius: 14px;
   border: 1px solid var(--glass-border);
-  background: color-mix(in srgb, var(--card-solid) 82%, transparent);
-  backdrop-filter: blur(22px) saturate(185%);
-  -webkit-backdrop-filter: blur(22px) saturate(185%);
+  /* 大面积常驻面板不用实时毛玻璃：背后壁纸一变就要整块重算，会闪 */
+  background: color-mix(in srgb, var(--card-solid) 90%, transparent);
   box-shadow: inset 0 1px 0 var(--glass-border), 0 12px 30px -16px rgb(5 10 24 / .38);
 }
 .nav-search {
   display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px;
   border: 1px solid var(--glass-stroke); border-radius: var(--radius-control);
-  background: var(--glass-bg); backdrop-filter: blur(14px); color: var(--muted);
+  background: var(--glass-bg); color: var(--muted);
 }
 .site-shell.has-bg .nav-search { background: color-mix(in srgb, var(--bg) 70%, transparent); }
 .nav-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
@@ -300,7 +319,7 @@
   .nav-toc { display: flex; gap: 6px; overflow-x: auto; margin-inline: 0; padding: 0 0 2px; scrollbar-width: none; }
   .nav-toc::-webkit-scrollbar { display: none; }
   .nav-toc-label { display: none; }
-  .nav-toc a { flex: none; padding: 6px 12px; border: 1px solid var(--border); border-radius: 999px; font-size: 13px; background: var(--glass-bg); backdrop-filter: blur(10px); }
+  .nav-toc a { flex: none; padding: 6px 12px; border: 1px solid var(--border); border-radius: 999px; font-size: 13px; background: var(--glass-bg); }
   .nav-toc a.is-active { border-color: var(--accent); background: var(--accent); color: #fff; }
   .nav-toc a.is-active .count { color: rgb(255 255 255 / .86); }
   .nav-toc a .count { display: none; }

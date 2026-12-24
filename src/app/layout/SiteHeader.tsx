@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, NavLink, useMatch } from "react-router";
-import { Pencil, SlidersHorizontal } from "lucide-react";
+import { LogIn, Pencil, SlidersHorizontal } from "lucide-react";
 import { safeExternalUrl } from "@/features/auth/api";
 import { useSession } from "@/features/auth/SessionProvider";
 import { useEditMode } from "@/features/navigation/EditModeContext";
@@ -10,7 +10,7 @@ import { APP_ROUTES, NAVIGATION_PATH } from "../routes";
 import { ProfileSettingsDialog, userInitials } from "./ProfileSettingsDialog";
 
 export function SiteHeader() {
-  const { session, isAuthenticated, isOwner, isAdmin, canEnableEdit, isBlogOwner, enableEdit } = useSession();
+  const { session, isAuthenticated, isOwner, isAdmin, canEnableEdit, isBlogOwner, openLogin } = useSession();
   const { editing, setEditing } = useEditMode();
   const { siteConfig } = useSiteConfig();
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -63,7 +63,7 @@ export function SiteHeader() {
               </button>
             )}
             {!isOwner && canEnableEdit && isBlogOwner && onNavigation && (
-              <button className="btn" type="button" onClick={() => void enableEdit()}>
+              <button className="btn" type="button" onClick={() => setSettingsOpen(true)}>
                 <Pencil /><span className="site-action-label">启用编辑</span>
               </button>
             )}
@@ -81,17 +81,19 @@ export function SiteHeader() {
                 <SlidersHorizontal className="profile-trigger-gear" aria-hidden="true" />
               </button>
             ) : (
+              <>
+              <button className="btn guest-login" type="button" aria-haspopup="dialog" onClick={openLogin}><LogIn /><span>登录</span></button>
               <button
                 className="btn profile-trigger"
                 type="button"
                 aria-haspopup="dialog"
                 aria-expanded={settingsOpen}
                 onClick={() => setSettingsOpen(true)}
-                title="打开个人与站点配置"
+                title="打开个人与站点配置" aria-label="个人配置"
               >
                 <SlidersHorizontal aria-hidden="true" />
-                <span className="site-action-label">个人配置</span>
               </button>
+              </>
             )}
           </div>
         </div>

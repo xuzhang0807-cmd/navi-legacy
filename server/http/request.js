@@ -1,7 +1,8 @@
 import { isIP } from 'node:net';
 import { HttpError } from './errors.js';
 
-const maxBodySize = 1024 * 1024;
+export const BACKUP_IMPORT_BYTES = 32 * 1024 * 1024;
+const defaultBodyBytes = 1024 * 1024;
 const normalizeIp = ip => ip?.startsWith('::ffff:') ? ip.slice(7) : ip;
 const ipv4Number = address => address.split('.').reduce((number, part) => number * 256 + Number(part), 0);
 
@@ -59,16 +60,16 @@ export function cookie(request, key) {
   return matches.length === 1 ? matches[0].slice(prefix.length) : undefined;
 }
 
-const bodyTooLarge = () => new HttpError(413, 'BODY_TOO_LARGE', '请求体过大，最大允许 1 MiB');
+const bodyTooLarge = limit => new HttpError(413, 'BODY_TOO_LARGE', `请求体过大，最大允许 ${limit / 1024 ** 2} MiB`);
 
-export async function readJson(request, required) {
-  if (Number(request.headers['content-length']) > maxBodySize) throw bodyTooLarge();
+export async function readJson(request, required, maxBodySize = defaultBodyBytes) {
+  if (Number(request.headers['content-length']) > maxBodySize) throw bodyTooLarge(maxBodySize);
   const chunks = [];
   let size = 0;
   try {
     for await (const chunk of request.iterator({ destroyOnReturn: false })) {
       size += chunk.length;
-      if (size > maxBodySize) throw bodyTooLarge();
+      if (size > maxBodySize) throw bodyTooLarge(maxBodySize);
       chunks.push(chunk);
     }
   } catch (error) {

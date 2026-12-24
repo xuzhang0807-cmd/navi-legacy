@@ -1,4 +1,7 @@
-.site-shell { position: relative; min-height: 100dvh; display: flex; flex-direction: column; overflow-x: clip; }
+.site-shell {
+  --header-offset: calc(var(--header-height) + 1px + env(safe-area-inset-top, 0px));
+  position: relative; min-height: 100dvh; display: flex; flex-direction: column; overflow-x: clip;
+}
 
 /* 氛围柔光基底：即使不选壁纸也具备多层次色温 */
 .site-ambient {
@@ -10,48 +13,36 @@
     var(--bg);
 }
 
-.site-bg {
-  position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden;
+/* 弹窗锁定滚动时，滚动条留出的窄条跟随壁纸用深色 */
+html:has(.site-shell.has-bg) { background: #090d16; }
+.site-bg { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
+/* 图片解码完再整体淡入；深色画布跟着一起出现，首屏不会先闪黑 */
+.site-bg-layer {
+  position: absolute; inset: 0; opacity: 0;
   /* 深色画布基底：亮度调低时呈现自然影院压暗，绝不发白起雾 */
   background: #090d16;
+  transition: opacity .45s ease;
 }
-.site-bg-img {
-  width: 100%; height: 100%; object-fit: cover; display: block;
-  transform: scale(1.01);
-  filter: blur(0px) brightness(1) saturate(1.04);
-  transition: filter .42s cubic-bezier(.22, 1, .36, 1), transform .48s cubic-bezier(.22, 1, .36, 1), opacity .3s ease;
-  animation: site-bg-reveal .55s cubic-bezier(.22, 1, .36, 1) backwards;
-}
-/* 空闲时完全透明，不给背景强加白色蒙层；仅在交互聚焦时轻柔压暗引导视线 */
+.site-bg-layer.is-ready { opacity: 1; }
+.site-bg-photo { position: absolute; inset: 0; }
+.site-bg-img, .site-bg-soft { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+/* 柔焦层（预先烘焙好的小图）和压暗层：交互时只改透明度。离开时稍等一下再恢复，短暂划出不会闪 */
+.site-bg-soft, .site-bg-focus-scrim { opacity: 0; transition: opacity .42s ease .16s; }
 .site-bg-focus-scrim {
   position: absolute; inset: 0;
   background: radial-gradient(75% 65% at 50% 42%, rgb(7 11 22 / .26), rgb(7 11 22 / .44));
-  opacity: 0;
-  transition: opacity .38s cubic-bezier(.22, 1, .36, 1);
-}
-@keyframes site-bg-reveal {
-  from { opacity: 0; transform: scale(1.045); }
 }
 
-/* 卡片区域悬停：整个网格区（含卡片缝隙）持续保持柔和景深虚化，避免滑过缝隙时抽搐闪烁 */
-.site-shell.has-bg:has(.nav-grid:hover) .site-bg-img {
-  filter: blur(4px) brightness(.9) saturate(1.06);
-  transform: scale(1.022);
-}
-.site-shell.has-bg:has(.nav-grid:hover) .site-bg-focus-scrim {
-  opacity: .52;
-}
+/* 浏览卡片：以整个内容区为准（含目录、分类标题和间隙），在目录和卡片之间移动时背景保持不变 */
+.site-shell.has-bg:has(.home-layout:hover, .search-quick:hover) .site-bg-soft,
+.site-shell.has-bg:has(.search-field-shell:focus-within) .site-bg-soft { opacity: 1; transition-delay: 0s; }
+.site-shell.has-bg:has(.home-layout:hover, .search-quick:hover) .site-bg-focus-scrim { opacity: .52; transition-delay: 0s; }
+/* 搜索框聚焦置于其后，聚焦输入时始终优先保持最深的压暗 */
+.site-shell.has-bg:has(.search-field-shell:focus-within) .site-bg-focus-scrim { opacity: 1; transition-delay: 0s; }
 
-/* 搜索框聚焦置于其后，确保聚焦输入时始终优先保持 7px 深度虚化 */
-.site-shell.has-bg:has(.search-field-shell:focus-within) .site-bg-img {
-  filter: blur(7px) brightness(.86) saturate(1.08);
-  transform: scale(1.04);
-}
-.site-shell.has-bg:has(.search-field-shell:focus-within) .site-bg-focus-scrim {
-  opacity: 1;
-}
-
-.site-header, .preview-banner, .site-main, .site-footer { position: relative; z-index: 1; }
+.preview-banner, .site-footer { position: relative; z-index: 1; }
+/* 不建立 stacking context，让正文内编辑弹层（z-index: 50）可覆盖吸顶页头 */
+.site-main { position: relative; scroll-margin-top: var(--header-offset); }
 
 .site-container {
   width: 100%; max-width: var(--content-width); margin-inline: auto;
@@ -65,21 +56,30 @@
 }
 .skip-link:focus { top: 12px; }
 
-/* ---------- 页头 ---------- */
+/* ---------- 页头：透明毛玻璃 ---------- */
 .site-header {
+  position: sticky; top: 0; z-index: 30;
   border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--bg) 78%, transparent);
-  backdrop-filter: blur(14px) saturate(150%);
-  -webkit-backdrop-filter: blur(14px) saturate(150%);
   padding-top: env(safe-area-inset-top, 0px);
 }
+/* 模糊层向下多伸出一截再裁掉：卡片还没滚到页头下方就已参与模糊，边缘颜色渐变而不是突然跳变 */
+.site-header::before {
+  content: ""; position: absolute; inset: 0 0 -28px; z-index: -1; pointer-events: none;
+  background: color-mix(in srgb, var(--bg) 58%, transparent);
+  backdrop-filter: blur(20px) saturate(170%);
+  -webkit-backdrop-filter: blur(20px) saturate(170%);
+  -webkit-mask: linear-gradient(#000 0 0) top / 100% calc(100% - 28px) no-repeat;
+  mask: linear-gradient(#000 0 0) top / 100% calc(100% - 28px) no-repeat;
+}
 .site-shell.has-bg .site-header {
-  background: linear-gradient(180deg, rgb(10 14 26 / .38), rgb(10 14 26 / .24));
-  border-bottom-color: rgb(255 255 255 / .18);
-  box-shadow: 0 8px 28px -14px rgb(4 8 20 / .45);
-  backdrop-filter: blur(22px) saturate(175%);
-  -webkit-backdrop-filter: blur(22px) saturate(175%);
+  border-bottom-color: rgb(255 255 255 / .16);
   color: #f8fafc;
+}
+/* 壁纸透出颜色，同时压低亮度：白色卡片滚到下方时，白字仍然清楚 */
+.site-shell.has-bg .site-header::before {
+  background: rgb(10 14 26 / .2);
+  backdrop-filter: blur(18px) saturate(170%) brightness(.7);
+  -webkit-backdrop-filter: blur(18px) saturate(170%) brightness(.7);
 }
 .site-shell.has-bg .site-brand {
   color: #ffffff;
@@ -164,10 +164,7 @@
   display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%;
   background: var(--accent-soft); color: var(--accent-strong); font: 600 11px/1 var(--font-sans);
 }
-.profile-trigger {
-  background: var(--glass-bg);
-  backdrop-filter: blur(12px);
-}
+.profile-trigger { background: var(--glass-bg); }
 .profile-trigger.is-signed-in { padding-left: 6px; padding-right: 11px; gap: 7px; border-radius: 999px; }
 .profile-trigger-name { max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
 .profile-trigger-gear { width: 14px; height: 14px; color: var(--muted); }
@@ -211,6 +208,7 @@
 .site-footer-inner { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; padding-block: 18px; }
 
 @media (max-width: 720px) {
+  .site-shell { --header-offset: calc(54px + 1px + env(safe-area-inset-top, 0px)); }
   .site-header-inner { gap: 14px; height: 54px; }
   .site-nav { gap: 12px; font-size: 13px; }
   .site-action-label {
@@ -218,11 +216,13 @@
     overflow: hidden; clip-path: inset(50%); white-space: nowrap;
   }
   .site-actions .btn { width: 36px; padding: 0; }
+  .site-actions .guest-login { width: auto; padding-inline: 9px; }
   .profile-trigger.is-signed-in { width: 36px; padding: 0; }
   .profile-trigger-gear { display: none; }
 }
 /* 窄屏：品牌和操作一行，四个入口单独一行，320px 也全部可见 */
 @media (max-width: 520px) {
+  .site-shell { --header-offset: calc(96px + 1px + env(safe-area-inset-top, 0px)); }
   .site-header-inner {
     display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "brand actions" "nav nav";
     height: auto; gap: 0 12px;

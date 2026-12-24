@@ -30,8 +30,13 @@ server {
     location / {
         # Host nginx or a container using host networking can use this loopback endpoint.
         # A bridge-network nginx container must join navi-blog-link and use
-        # proxy_pass http://navi:8787; in both locations. The host-gateway IP cannot reach
+        # proxy_pass http://navi:8787; in all proxy locations. The host-gateway IP cannot reach
         # a published port that binds only to 127.0.0.1.
+        proxy_pass http://127.0.0.1:8787;
+    }
+    location = /api/v1/import {
+        client_max_body_size 32m;
+        proxy_request_buffering off;
         proxy_pass http://127.0.0.1:8787;
     }
     location = /api/v1/auth/blog/callback {
@@ -47,6 +52,6 @@ server {
         add_header Cache-Control "private, no-store" always;
         add_header X-Content-Type-Options nosniff always;
         add_header Referrer-Policy strict-origin-when-cross-origin always;
-        return 413 '{"error":{"code":"BODY_TOO_LARGE","message":"请求体过大，最大允许 1 MiB"}}';
+        return 413 '{"error":{"code":"BODY_TOO_LARGE","message":"请求体超过此接口的体积限制"}}';
     }
 }

@@ -12,12 +12,11 @@
 .engine-poster {
   position: relative; display: grid; justify-items: center; gap: 8px;
   padding: 6px 24px 4px;
-  animation: poster-swap .42s cubic-bezier(.22, 1, .36, 1) both;
+  animation: poster-swap .42s cubic-bezier(.22, 1, .36, 1);
 }
 
 @keyframes poster-swap {
-  0% { opacity: 0; transform: translateY(10px) scale(.92) rotateX(12deg); filter: blur(4px); }
-  100% { opacity: 1; transform: translateY(0) scale(1) rotateX(0deg); filter: blur(0); }
+  from { opacity: 0; transform: translateY(10px) scale(.92) rotateX(12deg); }
 }
 
 .engine-poster-aura {
@@ -29,12 +28,8 @@
     transparent 74%
   );
   filter: blur(22px);
-  opacity: .85;
-  animation: poster-aura-breathe 6s ease-in-out infinite;
-}
-@keyframes poster-aura-breathe {
-  0%, 100% { transform: scale(1); opacity: .78; }
-  50% { transform: scale(1.06); opacity: .96; }
+  /* 静态光晕：循环呼吸动画会让整页的毛玻璃逐帧重算，页面静置时也占满一个核心 */
+  opacity: .88;
 }
 
 .engine-poster-lockup {
@@ -46,9 +41,7 @@
 
 .engine-poster-emblem {
   display: grid; place-items: center; width: 46px; height: 46px; border-radius: 15px;
-  background: color-mix(in srgb, var(--card-solid) 86%, transparent);
-  backdrop-filter: blur(16px) saturate(180%);
-  -webkit-backdrop-filter: blur(16px) saturate(180%);
+  background: color-mix(in srgb, var(--card-solid) 92%, transparent);
   border: 1px solid var(--glass-border);
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / .7),
@@ -111,10 +104,8 @@
   position: relative; z-index: 1;
   display: inline-flex; align-items: center; gap: 6px;
   padding: 3px 11px; border-radius: 999px;
-  background: color-mix(in srgb, var(--card-solid) 74%, transparent);
+  background: color-mix(in srgb, var(--card-solid) 86%, transparent);
   border: 1px solid var(--glass-border);
-  backdrop-filter: blur(14px) saturate(165%);
-  -webkit-backdrop-filter: blur(14px) saturate(165%);
   box-shadow: 0 6px 18px -10px rgb(6 10 24 / .36);
   color: var(--fg); font-size: 11.5px; font-weight: 500; letter-spacing: .02em;
 }
@@ -126,7 +117,7 @@
 
 /* ---------- 2. 精致紧凑搜索胶囊（聚焦自动舒展） ---------- */
 .search-field-shell {
-  position: relative; width: min(100%, 520px); border-radius: 999px; padding: 1.5px;
+  position: relative; isolation: isolate; width: min(100%, 520px); border-radius: 999px; padding: 1.5px;
   background: linear-gradient(
     120deg,
     color-mix(in srgb, var(--engine-glow-a) 55%, var(--glass-border)),
@@ -150,7 +141,6 @@
   pointer-events: none;
 }
 .search-field-shell:hover {
-  transform: translateY(-1px);
   box-shadow:
     0 20px 44px -16px rgb(5 10 24 / .48),
     0 10px 26px -10px color-mix(in srgb, var(--engine-accent) 56%, transparent);
@@ -158,7 +148,7 @@
 .search-field-shell:focus-within {
   width: min(100%, 580px);
   transform: translateY(-2px);
-  animation: search-rim-flow 4.5s ease infinite;
+  animation: search-rim-flow 1.6s ease;
   box-shadow:
     0 24px 56px -16px rgb(5 10 24 / .58),
     0 0 0 3px color-mix(in srgb, var(--engine-accent) 26%, transparent),
@@ -273,7 +263,8 @@
 }
 .search-engine:hover .search-engine-inner { color: var(--fg); }
 .search-engine:hover .search-engine-logo { filter: saturate(1) opacity(1); transform: scale(1.1); }
-.search-engine.is-active .search-engine-inner { color: var(--fg); font-weight: 600; }
+/* 不加粗：字宽变化会让整条切换栏左右抖一下 */
+.search-engine.is-active .search-engine-inner { color: var(--fg); }
 .search-engine.is-active .search-engine-logo {
   filter: saturate(1.15) opacity(1);
   transform: scale(1.12);

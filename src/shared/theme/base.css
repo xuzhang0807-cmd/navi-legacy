@@ -1,7 +1,8 @@
 /* 全站基础样式：重置、排版、按钮、表单控件。组件自己的样式放在组件旁边。 */
 *, *::before, *::after { box-sizing: border-box; }
 
-html { -webkit-text-size-adjust: 100%; }
+/* 始终保留滚动条位置：长短页切换、打开弹窗锁定滚动时，页面不会左右跳 */
+html { -webkit-text-size-adjust: 100%; overflow-y: scroll; scrollbar-gutter: stable; }
 
 body {
   margin: 0;

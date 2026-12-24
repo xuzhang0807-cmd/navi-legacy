@@ -87,6 +87,34 @@ export function buildNavigationView(data: NavigationData, options: ViewOptions):
   return { sections, totals, query, matched };
 }
 
+/**
+ * 是否在目录视图中展示空分类：
+ * - 编辑模式下（无搜索词）展示空分类；
+ * - 管理员在普通视图下已有分类但尚无任何站点时（如刚新建首个分类），直接展示以便立刻添加站点；
+ * - 访客与只读成员保持原样，不展示空分类。
+ */
+export function shouldIncludeEmptyGroups(
+  data: NavigationData,
+  options: { editing: boolean; isAdmin: boolean },
+): boolean {
+  if (options.editing) return true;
+  if (!options.isAdmin) return false;
+  return data.groups.length > 0 && data.groups.every((group) => group.sites.length === 0);
+}
+
+export type NavigationEmptyState = "none" | "search" | "admin-no-groups" | "public";
+
+/** 判断导航目录页空态。管理员视图按真实分类数判断，避免已有空分类时仍提示「还没有分类」。 */
+export function resolveNavigationEmptyState(
+  view: Pick<NavigationView, "sections" | "query" | "totals">,
+  isAdmin: boolean,
+): NavigationEmptyState {
+  if (view.sections.length > 0) return "none";
+  if (view.query) return "search";
+  if (isAdmin) return view.totals.groups === 0 ? "admin-no-groups" : "none";
+  return "public";
+}
+
 /** 把 id 从 from 位置移动到 to 位置，返回新数组。 */
 export function moveId(ids: number[], id: number, to: number): number[] {
   const from = ids.indexOf(id);

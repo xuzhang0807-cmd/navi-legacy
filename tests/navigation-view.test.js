@@ -1,6 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { COMMON_SITES_LIMIT, applyGroupOrder, applySiteOrder, buildNavigationView, buildQuickSites, legacyNavigationHash, moveId, normalizeQuery } from "../src/features/navigation/view.ts";
+import {
+  COMMON_SITES_LIMIT,
+  applyGroupOrder,
+  applySiteOrder,
+  buildNavigationView,
+  buildQuickSites,
+  legacyNavigationHash,
+  moveId,
+  normalizeQuery,
+  resolveNavigationEmptyState,
+  shouldIncludeEmptyGroups,
+} from "../src/features/navigation/view.ts";
 
 const site = (id, groupId, name, extra = {}) => ({ id, groupId, name, url: `https://${name.toLowerCase()}.example/`, icon: null, description: "", isPublic: true, order: id, ...extra });
 
@@ -90,4 +101,59 @@ test("only old directory anchors are treated as legacy navigation hashes", () =>
   assert.equal(legacyNavigationHash("#favorites"), "#favorites");
   assert.equal(legacyNavigationHash("#group-3"), "#group-3");
   for (const hash of ["", "#", "#main", "#group-", "#group-0", "#group-3x", "#favorites-1"]) assert.equal(legacyNavigationHash(hash), null);
+});
+
+test("first empty group is shown directly in admin normal view while guest and viewer stay unchanged", () => {
+  const onlyEmptyGroup = {
+    visibility: "private",
+    favorites: [],
+    groups: [{ id: 10, name: "常用", isPublic: true, order: 1, sites: [] }],
+  };
+
+  assert.equal(shouldIncludeEmptyGroups(onlyEmptyGroup, { editing: false, isAdmin: true }), true);
+  const adminView = buildNavigationView(onlyEmptyGroup, {
+    asGuest: false,
+    query: "",
+    includeEmptyGroups: shouldIncludeEmptyGroups(onlyEmptyGroup, { editing: false, isAdmin: true }),
+  });
+  assert.deepEqual(adminView.sections.map((section) => section.key), ["group-10"]);
+  assert.equal(resolveNavigationEmptyState(adminView, true), "none");
+
+  // 站长在已有空分类时搜索，仍走搜索无结果提示
+  const adminSearch = buildNavigationView(onlyEmptyGroup, {
+    asGuest: false,
+    query: "github",
+    includeEmptyGroups: shouldIncludeEmptyGroups(onlyEmptyGroup, { editing: false, isAdmin: true }),
+  });
+  assert.equal(adminSearch.sections.length, 0);
+  assert.equal(resolveNavigationEmptyState(adminSearch, true), "search");
+
+  // 访客和只读成员保持原样：不展示空分类，仍走 public 空态
+  assert.equal(shouldIncludeEmptyGroups(onlyEmptyGroup, { editing: false, isAdmin: false }), false);
+  const guestView = buildNavigationView(onlyEmptyGroup, { asGuest: true, query: "", includeEmptyGroups: false });
+  assert.equal(guestView.sections.length, 0);
+  assert.equal(resolveNavigationEmptyState(guestView, false), "public");
+  const viewerView = buildNavigationView(onlyEmptyGroup, { asGuest: false, query: "", includeEmptyGroups: false });
+  assert.equal(viewerView.sections.length, 0);
+  assert.equal(resolveNavigationEmptyState(viewerView, false), "public");
+});
+
+test("admin empty state checks real group count instead of filtered sections", () => {
+  const zeroGroups = { visibility: "private", favorites: [], groups: [] };
+  const zeroView = buildNavigationView(zeroGroups, { asGuest: false, query: "", includeEmptyGroups: false });
+  assert.equal(resolveNavigationEmptyState(zeroView, true), "admin-no-groups");
+
+  // 即使未开启 includeEmptyGroups，只要真实分类数 > 0 也不应再误判为「还没有分类」
+  const onlyEmptyGroup = {
+    visibility: "private",
+    favorites: [],
+    groups: [{ id: 10, name: "私密", isPublic: false, order: 1, sites: [] }],
+  };
+  const filteredView = buildNavigationView(onlyEmptyGroup, { asGuest: false, query: "", includeEmptyGroups: false });
+  assert.equal(filteredView.totals.groups, 1);
+  assert.equal(resolveNavigationEmptyState(filteredView, true), "none");
+
+  // 一旦已有站点，普通视图保持隐藏其他空分类
+  assert.equal(shouldIncludeEmptyGroups(sample(), { editing: false, isAdmin: true }), false);
+  assert.equal(shouldIncludeEmptyGroups(sample(), { editing: true, isAdmin: true }), true);
 });

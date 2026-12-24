@@ -11,6 +11,7 @@ export type Session = {
   role: Role;
   user: { name: string; method: LoginMethod } | null;
   loginMethods: { blog: boolean; password: boolean };
+  blogUnavailable?: boolean;
   blogRole?: "owner" | "member" | null;
   blogLogoutUrl?: string | null;
 };

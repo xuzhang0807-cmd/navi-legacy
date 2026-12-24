@@ -29,8 +29,25 @@ export function blogStartUrl(returnTo: string, scope: BlogScopePreset = "use"): 
 
 export const LOGIN_ERRORS: Record<string, string> = {
   STATE_MISMATCH: "登录请求已过期，或者不是从这个页面发起的，请重新登录。",
-  ACCESS_DENIED: "你在博客取消了授权，没有登录。",
+  ACCESS_DENIED: "博客未授予本次请求的权限。",
   MISSING_PERMISSION: "这个博客账号没有访问或编辑 Navi 的权限。",
   BLOG_UNAVAILABLE: "暂时连不上博客，请稍后再试。",
+  BLOG_LOGIN_DISABLED: "服务器尚未配置 Xublog 登录，请联系管理员。",
   LOGIN_FAILED: "登录没有成功，请重试。",
 };
+
+export function loginNotice(url: URL) {
+  const code = url.searchParams.get("loginError");
+  if (!code) return null;
+  const known = Object.hasOwn(LOGIN_ERRORS, code) ? code : "LOGIN_FAILED";
+  return { code: known, message: LOGIN_ERRORS[known], manage: url.searchParams.get("loginScope") === "manage" };
+}
+
+export function loginReturnTo(url: URL) {
+  const target = new URL(url.href);
+  if (target.searchParams.has("loginError") || target.searchParams.has("loginScope")) {
+    target.searchParams.delete("loginError");
+    target.searchParams.delete("loginScope");
+  }
+  return safeReturnTo(target.pathname + target.search + target.hash);
+}

@@ -31,6 +31,7 @@
 }
 .overlay.is-lg .overlay-foot { flex-wrap: wrap; }
 .overlay-foot-actions { display: flex; gap: 8px; margin-left: auto; }
+.overlay-discard { color: var(--fg); font-size: 13px; }
 
 @media (max-width: 600px) {
   .overlay.is-drawer { place-items: end stretch; }

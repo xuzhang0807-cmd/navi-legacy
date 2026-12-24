@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState, type ChangeEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useState, type ChangeEvent } from "react";
 import {
   Check, Database, Download, Eye, EyeOff, Globe, ImageOff, ImageUp, LogIn, LogOut,
   Monitor, Moon, Palette, Pencil, RotateCcw, Save, ShieldCheck, Sparkles, Sun, Trash2, Upload, User,
@@ -19,6 +19,10 @@ import { isImageIcon, normalizeIconInput, normalizeWebsiteUrl } from "@/shared/l
 import { useTheme, type ThemePreference } from "@/shared/theme/ThemeProvider";
 import { Overlay } from "@/shared/ui/Overlay";
 import { useToast } from "@/shared/ui/Toast";
+import { loginReturnTo } from "@/features/auth/urls";
+import { SessionCheck } from "@/features/auth/SessionCheck";
+import { changedFields } from "@/shared/config/changed-fields";
+import { BACKUP_IMPORT_BYTES, BACKUP_TOO_LARGE, createBackupSelection, type PendingImport } from "./backup-selection";
 import "./profile-settings.css";
 
 type SettingsTab = "preferences" | "site" | "backup";
@@ -98,10 +102,10 @@ function sameDraft(a: SiteDraft, b: SiteDraft): boolean {
 export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: Props) {
   const toast = useToast();
   const {
-    session, isAuthenticated, isOwner, canEnableEdit, previewAsGuest,
+    session, status, refresh, isAuthenticated, isOwner, canEnableEdit, previewAsGuest,
     setPreviewAsGuest, startBlogAuth, enableEdit, logout, handleUnauthorized,
   } = useSession();
-  const { siteConfig, saveSiteConfig } = useSiteConfig();
+  const { siteConfig, loaded, loadFailed, refreshSiteConfig, saveSiteConfig } = useSiteConfig();
   const { theme, preference, setPreference } = useTheme();
   const { mode: localBgMode, setMode: setLocalBgMode, opacity: localBgOpacity, setOpacity: setLocalBgOpacity } = useBackgroundPreference();
   const [engineId, setEngineId] = useSearchEngine();
@@ -116,7 +120,20 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
   const [saveBusy, setSaveBusy] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
   const [error, setError] = useState("");
-  const [pendingImport, setPendingImport] = useState<{ fileName: string; payload: unknown; groups: number; sites: number; favorites: number } | null>(null);
+  const [logoutFailed, setLogoutFailed] = useState(false);
+  const [exportNotice, setExportNotice] = useState("");
+  const [pendingImport, setPendingImport] = useState<PendingImport | null>(null);
+  const selectBackup = useMemo(() => createBackupSelection((pending, message) => {
+    setPendingImport(pending);
+    setError(message);
+  }), []);
+
+  useEffect(() => {
+    if (!isOwner) {
+      void selectBackup();
+      setExportNotice("");
+    }
+  }, [isOwner, selectBackup]);
 
   const siteFormId = useId();
   const iconInputId = useId();
@@ -124,7 +141,7 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
   const opacityInputId = useId();
   const localBgOpacityId = useId();
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setDraft(toDraft(siteConfig));
   }, [siteConfig]);
 
@@ -139,7 +156,7 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
   const savedDraft = useMemo(() => toDraft(siteConfig), [siteConfig]);
   const isDirty = useMemo(() => !sameDraft(draft, savedDraft), [draft, savedDraft]);
 
-  const returnTo = window.location.pathname + window.location.search;
+  const returnTo = loginReturnTo(new URL(window.location.href));
   const startHref = blogStartUrl(returnTo);
   const accountName = session?.user?.name || (isOwner ? "站长" : "成员");
   const roleLabel = isOwner ? "站长" : "成员";
@@ -183,8 +200,8 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
   async function handleLogout() {
     setAuthBusy(true);
     try {
-      await logout();
-      onClose();
+      if (await logout()) onClose();
+      else setLogoutFailed(true);
     } finally {
       setAuthBusy(false);
     }
@@ -275,13 +292,14 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
   }
 
   async function saveSite() {
-    if (!isOwner) return;
+    if (!isOwner || !loaded || !isDirty) return;
     const patch = validateSiteDraft();
     if (!patch) return;
     setSaveBusy(true);
     setError("");
     try {
-      await saveSiteConfig(patch);
+      const edits = changedFields(draft, savedDraft);
+      await saveSiteConfig(Object.fromEntries(Object.entries(patch).filter(([key]) => Object.hasOwn(edits, key))));
       toast("站点配置已保存");
     } catch (reason) {
       if (isUnauthorized(reason)) {
@@ -305,7 +323,7 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
     setError("");
     try {
       const data = await exportNavigation();
-      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json;charset=utf-8" });
+      const blob = new Blob([JSON.stringify(data)], { type: "application/json;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;
@@ -314,7 +332,7 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
       anchor.click();
       anchor.remove();
       URL.revokeObjectURL(url);
-      toast("已导出完整导航备份");
+      setExportNotice(blob.size > BACKUP_IMPORT_BYTES ? `已导出完整备份。${BACKUP_TOO_LARGE}` : "已导出完整备份，可在网页恢复。");
     } catch (reason) {
       if (isUnauthorized(reason)) { handleUnauthorized(); onClose(); return; }
       setError(errorMessage(reason, "导出备份失败，请重试。"));
@@ -323,28 +341,10 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
     }
   }
 
-  async function handleSelectImportFile(event: ChangeEvent<HTMLInputElement>) {
+  function handleSelectImportFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = "";
-    if (!file) return;
-    setError("");
-    try {
-      const text = await file.text();
-      const parsed = JSON.parse(text) as { groups?: unknown; sites?: unknown; favorites?: unknown };
-      if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.groups) || !Array.isArray(parsed.sites)) {
-        setError("备份文件格式无效，请选择 Navi 导出的 JSON 文件。");
-        return;
-      }
-      setPendingImport({
-        fileName: file.name,
-        payload: parsed,
-        groups: parsed.groups.length,
-        sites: parsed.sites.length,
-        favorites: Array.isArray(parsed.favorites) ? parsed.favorites.length : 0,
-      });
-    } catch {
-      setError("无法解析该 JSON 文件，请确认文件内容完整。");
-    }
+    void selectBackup(file);
   }
 
   async function confirmImportBackup() {
@@ -364,13 +364,13 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
     }
   }
 
-  const footer = tab === "site" && isOwner ? (
+  const footer = (requestClose: () => void) => tab === "site" && isOwner && loaded ? (
     <>
       <button className="btn" type="button" disabled={saveBusy} onClick={resetSiteDraftToDefault}>
         <RotateCcw />恢复默认
       </button>
       <div className="overlay-foot-actions">
-        <button className="btn" type="button" onClick={onClose}>关闭</button>
+        <button className="btn" type="button" onClick={requestClose}>关闭</button>
         <button className="btn-primary" type="submit" form={siteFormId} disabled={!isDirty || saveBusy}>
           <Save />{saveBusy ? "正在保存…" : "保存配置"}
         </button>
@@ -382,7 +382,7 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
         {tab === "preferences" ? "主题、场景背景与搜索引擎偏好自动保存在当前浏览器" : tab === "site" ? "站长登录后可修改并持久化站点配置" : "备份涵盖公开与私密分类、站点及备注"}
       </span>
       <div className="overlay-foot-actions">
-        <button className="btn-primary" type="button" onClick={onClose}>完成</button>
+        <button className="btn-primary" type="button" onClick={requestClose}>完成</button>
       </div>
     </>
   );
@@ -394,6 +394,8 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
       description="管理登录身份、本机外观偏好、站点名称与图标等全局设置"
       onClose={onClose}
       footer={footer}
+      dirty={isOwner && loaded && isDirty}
+      busy={authBusy || saveBusy || backupBusy}
     >
       {/* 顶部账号状态条 */}
       <section className="settings-account-card" aria-label="账号状态">
@@ -409,7 +411,7 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
                     {roleLabel}
                   </span>
                 </div>
-                <small>{loginMethodLabel}</small>
+                <small>{loginMethodLabel}{canEnableEdit && "。编辑需要管理权限。"}</small>
               </div>
             </div>
             <div className="settings-account-actions">
@@ -428,17 +430,17 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
                 {previewAsGuest ? "退出预览" : "访客预览"}
               </button>
               <button className="btn is-compact" type="button" disabled={authBusy} onClick={() => void handleLogout()}>
-                <LogOut />退出
+                <LogOut />{logoutFailed ? "重试退出" : "退出"}
               </button>
             </div>
           </>
-        ) : (
+        ) : status !== "ready" ? <SessionCheck status={status} retry={refresh} /> : (
           <>
             <div className="settings-account-info">
               <span className="settings-guest-avatar" aria-hidden="true"><User /></span>
               <div className="settings-account-meta">
                 <strong>访客模式</strong>
-                <small>{session?.loginMethods.blog ? "登录 Xublog 后可查看私密导航并编辑站点配置" : "服务器尚未配置 Xublog 登录"}</small>
+                <small>{session?.loginMethods.blog ? "登录可查看私密导航，编辑需要管理权限。博客打不开时可返回继续浏览公开导航。" : "服务器尚未配置 Xublog 登录"}</small>
               </div>
             </div>
             {session?.loginMethods.blog && (
@@ -460,14 +462,35 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
             )}
           </>
         )}
+        {logoutFailed && <div role="alert" className="form-error">
+          退出请求失败，请重试。
+          {!isAuthenticated && <button className="btn" disabled={authBusy} onClick={() => void handleLogout()}>重试退出</button>}
+        </div>}
       </section>
 
       {/* 顶部选项切换 */}
-      <div className="settings-tabs" role="tablist" aria-label="配置分类">
+      <div className="settings-tabs" role="tablist" aria-label="配置分类" onKeyDown={(event) => {
+        const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+        const current = tabs.indexOf(event.target as HTMLButtonElement);
+        let next;
+        switch (event.key) {
+          case "ArrowLeft": next = (current + tabs.length - 1) % tabs.length; break;
+          case "ArrowRight": next = (current + 1) % tabs.length; break;
+          case "Home": next = 0; break;
+          case "End": next = tabs.length - 1; break;
+          default: return;
+        }
+        event.preventDefault();
+        tabs[next].focus();
+        tabs[next].click();
+      }}>
         <button
           type="button"
           role="tab"
           data-autofocus
+          id={`${siteFormId}-tab-preferences`}
+          aria-controls={`${siteFormId}-panel-preferences`}
+          tabIndex={tab === "preferences" ? 0 : -1}
           aria-selected={tab === "preferences"}
           className={`settings-tab${tab === "preferences" ? " is-active" : ""}`}
           onClick={() => { setTab("preferences"); setError(""); }}
@@ -477,6 +500,9 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
         <button
           type="button"
           role="tab"
+          id={`${siteFormId}-tab-site`}
+          aria-controls={`${siteFormId}-panel-site`}
+          tabIndex={tab === "site" ? 0 : -1}
           aria-selected={tab === "site"}
           className={`settings-tab${tab === "site" ? " is-active" : ""}`}
           onClick={() => { setTab("site"); setError(""); }}
@@ -493,6 +519,9 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
           <button
             type="button"
             role="tab"
+            id={`${siteFormId}-tab-backup`}
+            aria-controls={`${siteFormId}-panel-backup`}
+            tabIndex={tab === "backup" ? 0 : -1}
             aria-selected={tab === "backup"}
             className={`settings-tab${tab === "backup" ? " is-active" : ""}`}
             onClick={() => { setTab("backup"); setError(""); }}
@@ -503,8 +532,9 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
       </div>
 
       {/* Tab 1: 外观与偏好 */}
+      <div role="tabpanel" id={`${siteFormId}-panel-preferences`} aria-labelledby={`${siteFormId}-tab-preferences`} hidden={tab !== "preferences"}>
       {tab === "preferences" && (
-        <div className="settings-panel" role="tabpanel" aria-label="外观与偏好">
+        <div className="settings-panel">
           <div className="field">
             <span className="field-label">
               界面主题
@@ -517,18 +547,12 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
                 const Icon = option.icon;
                 const active = preference === option.value;
                 return (
-                  <button
-                    key={option.value}
-                    type="button"
-                    role="radio"
-                    aria-checked={active}
-                    className={`settings-choice-card${active ? " is-active" : ""}`}
-                    onClick={() => setPreference(option.value)}
-                  >
+                  <label key={option.value} className={`settings-choice-card${active ? " is-active" : ""}`}>
+                    <input type="radio" className="sr-only" name={`${siteFormId}-theme`} checked={active} onChange={() => setPreference(option.value)} />
                     <Icon aria-hidden="true" />
                     <strong>{option.label}</strong>
                     <small>{option.hint}</small>
-                  </button>
+                  </label>
                 );
               })}
             </div>
@@ -547,14 +571,8 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
               {BACKGROUND_PRESETS.map((preset) => {
                 const active = localBgMode === preset.id;
                 return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={active}
-                    className={`settings-bg-card${active ? " is-active" : ""}`}
-                    onClick={() => setLocalBgMode(preset.id)}
-                  >
+                  <label key={preset.id} className={`settings-bg-card${active ? " is-active" : ""}`}>
+                    <input type="radio" className="sr-only" name={`${siteFormId}-local-background`} checked={active} onChange={() => setLocalBgMode(preset.id)} />
                     <span className="settings-bg-thumb">
                       <img src={preset.src} alt="" loading="lazy" />
                       {active && <span className="settings-bg-check" aria-hidden="true"><Check /></span>}
@@ -563,7 +581,7 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
                       <strong>{preset.label}</strong>
                       <small>{preset.caption}</small>
                     </span>
-                  </button>
+                  </label>
                 );
               })}
             </div>
@@ -609,29 +627,26 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
             </span>
             <div className="settings-segmented" role="radiogroup" aria-label="默认搜索引擎">
               {SEARCH_ENGINES.map((engine) => (
-                <button
-                  key={engine.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={engineId === engine.id}
-                  onClick={() => setEngineId(engine.id)}
-                >
+                <label key={engine.id}>
+                    <input type="radio" className="sr-only" name={`${siteFormId}-search`} checked={engineId === engine.id} onChange={() => setEngineId(engine.id)} />
                   <EngineLogo id={engine.id} className="settings-engine-logo" />
                   <span>{engine.name}</span>
-                </button>
+                </label>
               ))}
             </div>
           </div>
         </div>
       )}
+      </div>
 
       {/* Tab 2: 站点配置 */}
+      <div role="tabpanel" id={`${siteFormId}-panel-site`} aria-labelledby={`${siteFormId}-tab-site`} hidden={tab !== "site"}>
       {tab === "site" && (
-        <form
+        !loaded ? <div role="status">
+          {loadFailed ? <>站点配置读取失败。 <button type="button" className="btn" onClick={() => void refreshSiteConfig()}>重新读取</button></> : "正在读取站点配置…"}
+        </div> : <form
           id={siteFormId}
           className="settings-panel"
-          role="tabpanel"
-          aria-label="站点配置"
           noValidate
           onSubmit={(event) => {
             event.preventDefault();
@@ -779,16 +794,10 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
               </span>
               <div className="settings-segmented is-compact" role="radiogroup" aria-label="全站默认主题">
                 {(["system", "light", "dark"] as const).map((mode) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    role="radio"
-                    disabled={!isOwner || saveBusy}
-                    aria-checked={draft.defaultTheme === mode}
-                    onClick={() => updateField("defaultTheme", mode)}
-                  >
+                  <label key={mode}>
+                    <input type="radio" className="sr-only" name={`${siteFormId}-default-theme`} checked={draft.defaultTheme === mode} disabled={!isOwner || saveBusy} onChange={() => updateField("defaultTheme", mode)} />
                     {mode === "system" ? "系统" : mode === "light" ? "浅色" : "深色"}
-                  </button>
+                  </label>
                 ))}
               </div>
             </div>
@@ -873,20 +882,24 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
           </div>
         </form>
       )}
+      </div>
 
       {/* Tab 3: 数据备份 */}
+      {isOwner && (
+      <div role="tabpanel" id={`${siteFormId}-panel-backup`} aria-labelledby={`${siteFormId}-tab-backup`} hidden={tab !== "backup"}>
       {tab === "backup" && isOwner && (
-        <div className="settings-panel" role="tabpanel" aria-label="数据备份">
+        <div className="settings-panel">
           <div className="settings-backup-card">
             <div>
               <strong>导出导航备份</strong>
-              <p>下载包含全部分类、公开与私密站点、站长备注与收藏的完整 JSON 文件。</p>
+              <p>下载包含全部分类、公开与私密站点、站长备注与收藏的完整 JSON 文件。网页恢复上限为 32 MiB。</p>
             </div>
             <button className="btn" type="button" disabled={backupBusy} onClick={() => void handleExportBackup()}>
               <Download />导出 JSON
             </button>
           </div>
 
+          {exportNotice && <p role="status">{exportNotice}</p>}
           <div className="settings-backup-card is-stack">
             <div className="settings-backup-head">
               <div>
@@ -902,7 +915,7 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
             {pendingImport && (
               <div className="settings-import-confirm">
                 <p>
-                  已解析 <strong>{pendingImport.fileName}</strong>：{pendingImport.groups} 个分类、{pendingImport.sites} 个站点、{pendingImport.favorites} 条收藏。导入将覆盖现有导航数据。
+                  已解析 <strong>{pendingImport.fileName}</strong>：{pendingImport.groups} 个分类、{pendingImport.sites} 个站点、{pendingImport.favorites} 条收藏。可在网页恢复，导入将覆盖现有导航数据。
                 </p>
                 <div className="settings-import-actions">
                   <button className="btn is-compact" type="button" disabled={backupBusy} onClick={() => setPendingImport(null)}>取消</button>
@@ -914,6 +927,8 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
             )}
           </div>
         </div>
+      )}
+      </div>
       )}
 
       {error && <div className="form-error" role="alert">{error}</div>}

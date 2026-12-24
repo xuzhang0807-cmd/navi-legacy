@@ -1,12 +1,17 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { errorMessage } from "@/shared/api/http";
 import { useToast } from "@/shared/ui/Toast";
-import { LOGIN_ERRORS, getSession, logout as logoutRequest, safeExternalUrl, startBlogLogin, type Session } from "./api";
+import { getSession, logout as logoutRequest, safeExternalUrl, startBlogLogin, type Session } from "./api";
+import { loginNotice, loginReturnTo } from "./urls";
+import type { SessionStatus } from "./SessionCheck";
 import { LoginDialog } from "./LoginDialog";
 
 type SessionContextValue = {
   /** null 表示还在加载 */
   session: Session | null;
+  status: SessionStatus;
+  notice: ReturnType<typeof loginNotice>;
+  dismissNotice: () => void;
   /** 已登录（navi:use 成员或 navi:manage 站长，不论是否在预览访客视图） */
   isAuthenticated: boolean;
   /** 已作为站长/编辑登录（拥有 navi:manage 或紧急密码会话，不论是否在预览访客视图） */
@@ -30,7 +35,7 @@ type SessionContextValue = {
   openLogin: () => void;
   startBlogAuth: () => Promise<boolean>;
   enableEdit: () => Promise<void>;
-  logout: () => Promise<void>;
+  logout: () => Promise<boolean>;
   /** 接口返回 401 时调用：刷新会话并提示重新登录 */
   handleUnauthorized: () => void;
 };
@@ -47,18 +52,12 @@ function guestSession(current: Session | null): Session {
 
 const SessionContext = createContext<SessionContextValue | null>(null);
 
-function takeLoginError(): string | null {
-  const url = new URL(window.location.href);
-  const code = url.searchParams.get("loginError");
-  if (!code) return null;
-  url.searchParams.delete("loginError");
-  window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
-  return LOGIN_ERRORS[code] ?? LOGIN_ERRORS.LOGIN_FAILED;
-}
-
 export function SessionProvider({ children }: { children: ReactNode }) {
   const toast = useToast();
   const [session, setSession] = useState<Session | null>(null);
+  const [notice, setNotice] = useState(() => loginNotice(new URL(window.location.href)));
+  const dismissNotice = useCallback(() => setNotice(null), []);
+  const [status, setStatus] = useState<SessionStatus>("checking");
   const [previewAsGuest, setPreviewAsGuest] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
   const [blogLogoutOffer, setBlogLogoutOffer] = useState<string | null>(null);
@@ -68,16 +67,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const id = ++seq.current;
     try {
       const next = await getSession();
-      if (id === seq.current) setSession(next);
+      if (id !== seq.current) return;
+      setStatus(next.blogUnavailable ? "unavailable" : "ready");
+      setSession(next.blogUnavailable ? guestSession(next) : next);
     } catch {
       // 拿不到会话时按访客处理，绝不沿用旧的登录身份
-      if (id === seq.current) setSession(guestSession);
+      if (id !== seq.current) return;
+      setStatus("unavailable");
+      setSession(guestSession);
     }
   }, []);
 
   useEffect(() => {
-    const message = takeLoginError();
-    if (message) toast(message, "error");
     void refresh();
     // 回到页面时复核一次，博客端撤销授权后能及时退回访客视图
     const onFocus = () => { if (!document.hidden) void refresh(); };
@@ -87,7 +88,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onFocus);
     };
-  }, [refresh, toast]);
+  }, [refresh]);
 
   const isAuthenticated = session?.role === "admin" || session?.role === "viewer";
   const isOwner = session?.role === "admin";
@@ -100,8 +101,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [isAuthenticated]);
 
   const startBlogAuth = useCallback(async () => {
-    const next = await startBlogLogin(window.location.pathname + window.location.search);
+    const next = await startBlogLogin(loginReturnTo(new URL(window.location.href)));
     if (next) {
+      seq.current++;
+      setNotice(null);
+      setStatus("ready");
       setSession(next);
       setLoginOpen(false);
       toast(next.role === "admin" ? "已登录，私密分类和编辑功能已打开" : "已登录，私密分类已打开");
@@ -112,8 +116,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const enableEdit = useCallback(async () => {
     try {
-      const next = await startBlogLogin(window.location.pathname + window.location.search, "manage");
+      const next = await startBlogLogin(loginReturnTo(new URL(window.location.href)), "manage");
       if (next) {
+        seq.current++;
+        setNotice(null);
+        setStatus("ready");
         setSession(next);
         toast("已启用编辑权限");
       }
@@ -139,9 +146,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       }
     } catch (reason) {
       toast(errorMessage(reason, "退出失败，请重试。"), "error");
+      return false;
     } finally {
       await refresh();
     }
+    return true;
   }, [session, refresh, toast]);
 
   const handleUnauthorized = useCallback(() => {
@@ -152,7 +161,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const dismissBlogLogoutOffer = useCallback(() => setBlogLogoutOffer(null), []);
 
   const value = useMemo<SessionContextValue>(() => ({
-    session,
+    session, status, notice, dismissNotice,
     isAuthenticated,
     isOwner,
     canViewPrivate: isAuthenticated && !previewAsGuest,
@@ -170,15 +179,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     enableEdit,
     logout,
     handleUnauthorized,
-  }), [session, isAuthenticated, isOwner, canEnableEdit, isBlogOwner, previewAsGuest, blogLogoutOffer, dismissBlogLogoutOffer, refresh, startBlogAuth, enableEdit, logout, handleUnauthorized]);
+  }), [session, status, notice, dismissNotice, isAuthenticated, isOwner, canEnableEdit, isBlogOwner, previewAsGuest, blogLogoutOffer, dismissBlogLogoutOffer, refresh, startBlogAuth, enableEdit, logout, handleUnauthorized]);
 
   return (
     <SessionContext.Provider value={value}>
       {children}
       {loginOpen && (
         <LoginDialog
+          status={status}
+          retry={refresh}
           methods={session?.loginMethods ?? GUEST.loginMethods}
-          returnTo={window.location.pathname + window.location.search}
+          returnTo={loginReturnTo(new URL(window.location.href))}
           onClose={() => setLoginOpen(false)}
           onBlogLogin={async () => { await startBlogAuth(); }}
         />
