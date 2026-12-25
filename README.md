@@ -9,7 +9,8 @@
 ```bash
 pnpm install --frozen-lockfile
 cp .env.example .dev.vars
-# 编辑 .dev.vars，填写随机 AUTH_SECRET 与博客 OAuth 配置（或紧急调试时设置 AUTH_PASSWORD_LOGIN=true 及 AUTH_USERNAME/AUTH_PASSWORD）。
+# 默认即可启动（AUTH_SECRET 留空时会在 .local-data/.auth-secret 自动生成并持久化）；
+# 对接本地博客时在 .dev.vars 中设置 BLOG_OAUTH_ISSUER（或紧急调试时设置 AUTH_PASSWORD_LOGIN=true 及 AUTH_USERNAME/AUTH_PASSWORD）。
 # 本地使用 PUBLIC_ORIGIN=http://localhost:5173 和 NODE_ENV=development。
 pnpm dev:server  # http://localhost:8787，自动初始化 .local-data/navi.sqlite
 pnpm dev         # http://localhost:5173，/api 代理到 8787
@@ -59,38 +60,22 @@ GET /api/integrations/blog/navigation
 
 本地对接时，博客开发进程设置 `NAVI_INTERNAL_URL=http://127.0.0.1:8787`。生产两个 Compose 通过 `navi-blog-link` 外部网络互通，可用双方一致的 `NAVI_NETWORK` 覆盖名称。博客用 `NAVI_PUBLIC_ORIGIN=https://dh.kazerush.xyz` 解析站内图标路径。
 
-## 配置博客 OAuth 登录
+## 连接博客（一键配对与 OAuth 登录）
 
-Navi 仅通过博客（Xublog）登录，前端不提供账号密码表单，凭据只在博客域名输入。在博客启用 `navi:use`、`navi:manage` 和 `/api/identity/me` 后，向现有 `POST /oauth/register` 注册一次客户端（并在博客后台「应用接入 → 导航 Navi」绑定该 `client_id` 与公开地址，以便第一方客户端跳过同意页）。以下命令将注册响应写入受限文件。
+Navi 仅通过博客（Xublog）登录，前端不提供账号密码表单，凭据只在博客域名输入。新装实例只需配置公开地址（`PUBLIC_ORIGIN`）和信任的博客发行方（`BLOG_OAUTH_ISSUER`，默认 `https://zxublog.com`）即可启动：
 
-```bash
-umask 077
-mkdir -p .tmp
-curl --fail --silent --show-error \
-  --output .tmp/blog-oauth-registration.json \
-  --header 'Content-Type: application/json' \
-  --data '{
-    "client_name": "Navi",
-    "token_endpoint_auth_method": "client_secret_post",
-    "grant_types": ["authorization_code", "refresh_token"],
-    "response_types": ["code"],
-    "redirect_uris": [
-      "https://dh.kazerush.xyz/api/v1/auth/blog/callback",
-      "http://localhost:5173/api/v1/auth/blog/callback"
-    ]
-  }' https://zxublog.com/oauth/register
-```
+1. 启动 Navi 后，访客可正常浏览公开导航，页头登录位置显示「等待在博客后台连接」。
+2. 在博客后台「应用」页面开启并连接 Navi（若不在同一容器网络，填写 Navi 的公开域名即可）。
+3. 博客向 Navi 的 `/.well-known/xublog-pairing` 发起配对；Navi 只认本地配置的 `BLOG_OAUTH_ISSUER`，主动向博客领取 OAuth 客户端凭据与导航集成令牌，使用 `AUTH_SECRET` 经 HKDF 派生的独立密钥做 AES-256-GCM 加密后写入 SQLite 并**立即生效（无需重启）**。
+4. 同机容器部署时，可选配置 `BLOG_OAUTH_INTERNAL_URL=http://xublog:3100`，使配对领取、换令牌、复核身份与撤销授权走 `navi-blog-link` 内网，浏览器授权页仍走公网域名。
 
-把注册响应中的 `client_id` 和 `client_secret` 写入 Navi 服务器的 `.env` 中的 `BLOG_OAUTH_CLIENT_ID` 与 `BLOG_OAUTH_CLIENT_SECRET`。设置 `BLOG_OAUTH_ISSUER=https://zxublog.com`、`BLOG_OAUTH_INTERNAL_URL=http://xublog:3100`，以及 `PUBLIC_ORIGIN=https://dh.kazerush.xyz`。浏览器访问公开授权页，Navi 容器通过共享网络向 `xublog` 换令牌、复核身份和撤销授权。妥善保存客户端密钥与随机 `AUTH_SECRET`，清理临时注册响应。
-
-- **Scope 策略**：常规登录（`/api/v1/auth/blog/start`）只申请 `navi:use`，登录后可查看私密导航（只读）；需要编辑时再点「启用编辑」（`/api/v1/auth/blog/start?scope=manage`）申请 `navi:use navi:manage`。博客在请求包含账号未持有的 scope 时会拒绝整次授权，因此分两步申请可保证仅持有 `navi:use` 的成员顺利登录。
-- 为博客成员开放编辑时，同时授予「使用导航」和「管理导航」。旧版只授予「管理导航」的成员需要补授「使用导航」，才能通过常规登录进入新版。
+- **凭据优先级**：数据库已配对记录 → 环境变量（旧部署升级后无需操作即可照常运行）→ 未连接。更换 `AUTH_SECRET` 导致数据库配对无法解密时，Navi 会安全降级为未配对（或回落到环境变量），不会崩溃，在博客后台重新连接即可。
+- **Scope 策略**：常规登录（`/api/v1/auth/blog/start`）只申请 `navi:use`，登录后可查看私密导航（只读）；需要编辑时再点「启用编辑」（`/api/v1/auth/blog/start?scope=manage`）申请 `navi:use navi:manage`。为博客成员开放编辑时，需同时授予「使用导航」和「管理导航」。
 - **退出登录**：在 Navi 点「退出登录」会先结束 Navi 会话并撤销当前 OAuth 授权，随后提供「同时退出 Xublog」链接（`<BLOG_OAUTH_ISSUER>/logout?return_to=<PUBLIC_ORIGIN>`）。
+- **手工配置备用方式**：若需脱离一键配对（或对接尚未支持配对协议的旧版博客），可向博客 `POST /oauth/register` 手工注册机密客户端（回调地址 `<PUBLIC_ORIGIN>/api/v1/auth/blog/callback`）并在博客后台绑定为第一方客户端，随后将 `BLOG_OAUTH_CLIENT_ID`、`BLOG_OAUTH_CLIENT_SECRET` 与 `BLOG_NAVIGATION_TOKEN`（与博客 `NAVI_INTEGRATION_TOKEN` 一致，至少 32 字符且与 `AUTH_SECRET` 互不相同）写入 `.env` 并重启。
 - **紧急密码备用开关**：`AUTH_PASSWORD_LOGIN` 默认为 `false`（关闭），且正常 UI 永不渲染密码表单。仅在紧急运维需要直接调用 `POST /api/v1/auth/login` 时才临时设置 `AUTH_PASSWORD_LOGIN=true` 并填写 `AUTH_USERNAME` 和 `AUTH_PASSWORD`。升级旧数据库时，即使关闭密码登录，首次启动仍可用 `AUTH_USERNAME` 指定原站长用户名以迁移收藏。
 
-本地对接开发博客时，在 `.dev.vars` 或 `.env.local` 填写该环境的 OAuth 配置，从登记过的 `http://localhost:5173` 发起登录。若省略 `BLOG_OAUTH_INTERNAL_URL`，后端调用配置的公开发行方。
-
-本地博客要用生产构建运行（`npm run build` 后 `node --env-file=.env.local dist/standalone/server.js`，并设 `XUBLOG_SESSION_COOKIE_SECURE=true`）。`vinext dev` 在 workerd 里写不了审计日志，客户端注册和授权会返回 500。浏览器把 `http://localhost` 视为安全上下文，Secure Cookie 在本地可用。
+本地对接开发博客时，在 `.dev.vars` 或 `.env.local` 设置 `BLOG_OAUTH_ISSUER`（必要时配 `BLOG_OAUTH_INTERNAL_URL`），从 `http://localhost:5173` 访问即可在本地博客后台一键连接。本地博客要用生产构建运行（`npm run build` 后 `node --env-file=.env.local dist/standalone/server.js`，并设 `XUBLOG_SESSION_COOKIE_SECURE=true`）。`vinext dev` 在 workerd 里写不了审计日志，客户端注册和授权会返回 500。浏览器把 `http://localhost` 视为安全上下文，Secure Cookie 在本地可用。
 
 ## bero 部署
 
@@ -98,7 +83,7 @@ curl --fail --silent --show-error \
 
 1. 在 bero 的 `/home/docker/navi` 检出审核后的提交，保留上一版运行环境与数据库备份用于回滚。
 2. 使用 `docker network create navi-blog-link` 创建共享网络。已有网络可复用。让 Navi 和博客容器 `xublog` 加入该网络。
-3. 复制 `.env.example` 到 `.env`。设置生产来源和至少一种登录方式。独立生成至少 32 字符的 `AUTH_SECRET` 和 `BLOG_NAVIGATION_TOKEN`，博客的 `NAVI_INTEGRATION_TOKEN` 与后者相同。按上一节填入 OAuth 凭据。
+3. 复制 `.env.example` 到 `.env`。全新安装只需设置 `PUBLIC_ORIGIN`（若博客非 `https://zxublog.com` 再设 `BLOG_OAUTH_ISSUER`，同机容器通信可设 `BLOG_OAUTH_INTERNAL_URL=http://xublog:3100`）；`AUTH_SECRET` 留空时首次启动会自动生成并持久化到 `/app/data/.auth-secret`（权限 `600`），也可在 `.env` 显式提供。已在 `.env` 填写旧 OAuth 与 `BLOG_NAVIGATION_TOKEN` 的部署升级后无需改动。
 4. 已有 SQLite 卷先做一致备份，启动时自动按编号迁移。首次从 D1 切换时，按下节将 D1 快照导入新卷。空站可直接初始化。数据库卷挂载到 `/app/data`。
 5. 使用 `docker compose up -d --build --wait` 启动。检查 `http://127.0.0.1:8787/healthz`、访客导航及博客集成的可见范围。将 Nginx 指向 Navi 后，用登记的公开域名验证站长登录、私密数据及退出。反代示例见 `deploy/nginx-navi.conf.example`。
 
