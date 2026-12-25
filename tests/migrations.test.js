@@ -38,7 +38,7 @@ test('versioned SQLite migrations preserve the original rows and import only the
   let database = openDatabase(copy, { legacyOwner: 'owner' });
   try {
     assert.deepEqual(contents(database), data);
-    assert.deepEqual(database.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map(row => row.version), [1, 2, 3, 4]);
+    assert.deepEqual(database.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map(row => row.version), [1, 2, 3, 4, 5]);
     assert.deepEqual({ ...database.prepare('SELECT * FROM owner_favorites').get() }, { site_id: 21, created_at: '2025-01-01' });
     assert.deepEqual(database.prepare('PRAGMA foreign_key_check').all(), []);
     assert.equal(database.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
@@ -108,4 +108,62 @@ test('SQLite transactions roll back constraint failures without losing persisted
   } finally {
     reopened.close();
   }
+});
+
+test('upgrading a copy of a v4 SQLite database adds blog_pairing without modifying existing rows or the original file', async t => {
+  await mkdir('.tmp', { recursive: true, mode: 0o700 });
+  const directory = await mkdtemp(resolve('.tmp/sqlite-v4-copy-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const original = join(directory, 'v4-original.sqlite');
+  const copy = join(directory, 'v4-copy.sqlite');
+
+  const v4 = new DatabaseSync(original);
+  try {
+    v4.exec(baseline);
+    for (const file of [
+      '../migrations/0002_sessions_and_owner_favorites.sql',
+      '../migrations/0003_password_session_fingerprint.sql',
+      '../migrations/0004_session_role.sql',
+    ]) {
+      v4.exec(await readFile(new URL(file, import.meta.url), 'utf8'));
+    }
+    v4.exec(`
+      CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+      INSERT INTO schema_migrations (version) VALUES (1), (2), (3), (4);
+      INSERT INTO groups (id, name, is_public, order_num) VALUES (1, 'Public', 1, 1), (2, 'Private', 0, 2);
+      INSERT INTO sites (id, group_id, name, url, notes, is_public, order_num) VALUES
+        (10, 1, 'Public Site', 'https://public.example/', 'Owner note', 1, 1),
+        (20, 2, 'Private Site', 'https://private.example/', 'Secret note', 0, 1);
+      INSERT INTO owner_favorites (site_id) VALUES (20);
+      INSERT INTO configs (key, value) VALUES ('site_config', '{"siteName":"Kept"}');
+    `);
+  } finally {
+    v4.close();
+  }
+
+  const tables = ['groups', 'sites', 'owner_favorites', 'configs'];
+  const snapshot = db => tables.map(table => db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all());
+  const beforeBytes = await readFile(original);
+  const beforeDb = new DatabaseSync(original, { readOnly: true });
+  const expectedData = snapshot(beforeDb);
+  beforeDb.close();
+
+  await copyFile(original, copy);
+  const app = await navi(t, { databasePath: copy });
+  assert.deepEqual(
+    app.database.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map(row => row.version),
+    [1, 2, 3, 4, 5],
+  );
+  assert.deepEqual(snapshot(app.database), expectedData);
+  assert.equal(
+    app.database.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'blog_pairing'").get()?.name,
+    'blog_pairing',
+  );
+  assert.deepEqual(app.database.prepare('PRAGMA foreign_key_check').all(), []);
+  assert.equal(app.database.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
+
+  const pairing = await app.api('/.well-known/xublog-pairing');
+  assert.equal(pairing.response.status, 200);
+  assert.equal(pairing.data.state, 'env');
+  assert.ok((await readFile(original)).equals(beforeBytes), 'The original v4 database file was untouched.');
 });

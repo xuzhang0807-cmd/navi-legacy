@@ -57,10 +57,18 @@ export async function packageServer(databaseFile = join(root, '.local-data/navi.
     try {
       snapshot.exec('PRAGMA journal_mode = DELETE;');
       const exists = snapshot.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?");
+      let sanitized = false;
       if (exists.get('sessions')) {
         // Runtime sessions must never carry over to another deployment.
-        snapshot.exec('PRAGMA secure_delete = ON; DELETE FROM sessions; VACUUM;');
+        snapshot.exec('PRAGMA secure_delete = ON; DELETE FROM sessions;');
+        sanitized = true;
       }
+      if (exists.get('blog_pairing')) {
+        // Deployment-specific pairing credentials must never carry over to another deployment.
+        snapshot.exec('PRAGMA secure_delete = ON; DELETE FROM blog_pairing;');
+        sanitized = true;
+      }
+      if (sanitized) snapshot.exec('VACUUM;');
       if (snapshot.prepare('PRAGMA integrity_check').all().some(row => row.integrity_check !== 'ok')) throw new Error('Snapshot integrity check failed.');
       if (snapshot.prepare('PRAGMA foreign_key_check').all().length) throw new Error('Snapshot foreign key check failed.');
       for (const table of ['groups', 'sites']) {

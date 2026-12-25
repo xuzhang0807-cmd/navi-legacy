@@ -103,7 +103,7 @@ export function defaultSiteConfig(config = {}) {
     siteTitle: '导航',
     siteDescription: '常用工具、自建服务和社区入口。博客首页的导航读的是同一份数据。',
     siteIcon: null,
-    blogUrl: config.oauth?.issuer || 'https://zxublog.com',
+    blogUrl: config.blogIssuer || config.oauth?.issuer || 'https://zxublog.com',
     defaultTheme: 'system',
     backgroundImage: '/backgrounds/beach.webp',
     backgroundOpacity: 1,

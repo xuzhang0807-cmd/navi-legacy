@@ -214,15 +214,27 @@ test('production checks required settings before opening the DB and uses secure 
   assert.throws(() => startup({ PUBLIC_ORIGIN: 'http://navi.example' }), /HTTPS origin/);
   assert.throws(() => startup({ PUBLIC_ORIGIN: 'https://navi.example/paths' }), /HTTPS origin/);
   assert.throws(() => startup({ AUTH_SECRET: 'short' }), /AUTH_SECRET/);
-  assert.throws(() => startup({ BLOG_NAVIGATION_TOKEN: '' }), /BLOG_NAVIGATION_TOKEN/);
+  assert.throws(() => startup({ AUTH_SECRET: '' }), /AUTH_SECRET/);
+  assert.throws(() => startup({ BLOG_NAVIGATION_TOKEN: 'short' }), /BLOG_NAVIGATION_TOKEN/);
   assert.throws(() => startup({ BLOG_NAVIGATION_TOKEN: env.AUTH_SECRET }), /must be distinct/);
-  assert.throws(() => startup({ AUTH_PASSWORD_LOGIN: 'false' }), /at least one login method/);
-  assert.throws(() => startup({ AUTH_PASSWORD_LOGIN: '' }), /at least one login method/);
   assert.throws(() => startup({ AUTH_PASSWORD_LOGIN: 'true', AUTH_PASSWORD: '' }), /AUTH_PASSWORD/);
-  assert.throws(() => startup({ BLOG_OAUTH_ISSUER: 'https://blog.example' }), /BLOG_OAUTH_CLIENT_ID/);
+  assert.throws(() => startup({ BLOG_OAUTH_CLIENT_ID: 'only-id', BLOG_OAUTH_CLIENT_SECRET: '' }), /BLOG_OAUTH_CLIENT_SECRET/);
+  assert.throws(() => startup({ BLOG_OAUTH_CLIENT_ID: '', BLOG_OAUTH_CLIENT_SECRET: 'only-secret' }), /BLOG_OAUTH_CLIENT_ID/);
   assert.throws(() => startup({
     BLOG_OAUTH_ISSUER: 'http://blog.example', BLOG_OAUTH_CLIENT_ID: 'fixture', BLOG_OAUTH_CLIENT_SECRET: 'fixture',
   }), /BLOG_OAUTH_ISSUER/);
+  assert.throws(() => startup({ BLOG_OAUTH_ISSUER: 'http://blog.example' }), /BLOG_OAUTH_ISSUER/);
+  assert.throws(() => startup({
+    BLOG_OAUTH_CLIENT_ID: 'fixture', BLOG_OAUTH_CLIENT_SECRET: env.AUTH_SECRET,
+  }), /must be distinct/);
+  assert.throws(() => startup({
+    BLOG_OAUTH_CLIENT_ID: 'fixture', BLOG_OAUTH_CLIENT_SECRET: env.BLOG_NAVIGATION_TOKEN,
+  }), /must be distinct/);
+
+  // Relaxed startup: production can start unpaired without password login, OAuth client or BLOG_NAVIGATION_TOKEN.
+  const minimal = startup({ AUTH_PASSWORD_LOGIN: 'false', AUTH_PASSWORD: '', BLOG_NAVIGATION_TOKEN: '' });
+  minimal.database.close();
+
   const { login } = await navi(t, { env });
   assert.ok((await login()).response.headers.get('set-cookie').includes('; Secure'));
 });

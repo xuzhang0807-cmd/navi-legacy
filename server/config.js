@@ -1,7 +1,12 @@
+import { randomBytes } from 'node:crypto';
+import { chmodSync, closeSync, constants, fstatSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { isIP } from 'node:net';
+import { dirname, join } from 'node:path';
 
+export const DEFAULT_BLOG_ISSUER = 'https://zxublog.com';
 const developmentOrigin = 'http://localhost:5173';
 const defaultProxies = '127.0.0.1/32,::1/128';
+const authSecretFilename = '.auth-secret';
 
 function booleanSetting(env, key, fallback) {
   const value = env[key];
@@ -39,31 +44,96 @@ function proxyEntries(value) {
   });
 }
 
-function oauthSettings(env, production, publicOrigin, authSecret) {
-  const issuer = env.BLOG_OAUTH_ISSUER || '';
-  const internalUrl = env.BLOG_OAUTH_INTERNAL_URL || '';
+function oauthSettings(env, production, publicOrigin, blogIssuer, blogInternalOrigin) {
   const clientId = env.BLOG_OAUTH_CLIENT_ID || '';
   const clientSecret = env.BLOG_OAUTH_CLIENT_SECRET || '';
-  if (![issuer, internalUrl, clientId, clientSecret].some(Boolean)) return null;
-  if (![issuer, clientId, clientSecret].every(value => value.trim())) {
+  if (!clientId && !clientSecret) return null;
+  if (!clientId.trim() || !clientSecret.trim()) {
     if (!production) return null;
-    throw new Error('Blog login requires BLOG_OAUTH_ISSUER, BLOG_OAUTH_CLIENT_ID and BLOG_OAUTH_CLIENT_SECRET.');
+    throw new Error('Blog login requires BLOG_OAUTH_CLIENT_ID and BLOG_OAUTH_CLIENT_SECRET together.');
   }
-  if (authSecret.trim().length < 32) throw new Error('Blog login requires AUTH_SECRET (at least 32 characters).');
-  const publicIssuer = originSetting(issuer, 'BLOG_OAUTH_ISSUER', production);
   return {
-    issuer: publicIssuer,
-    internalOrigin: internalUrl ? originSetting(internalUrl, 'BLOG_OAUTH_INTERNAL_URL') : publicIssuer,
+    issuer: blogIssuer,
+    internalOrigin: blogInternalOrigin,
     clientId,
     clientSecret,
-    resource: `${publicIssuer}/api/identity`,
+    resource: `${blogIssuer}/api/identity`,
     redirectUri: `${publicOrigin}/api/v1/auth/blog/callback`,
   };
+}
+
+export function assertDistinctSecrets(config) {
+  if (!config.production) return;
+  const secrets = [
+    config.authSecret,
+    config.blogNavigationToken,
+    config.oauth?.clientSecret || '',
+  ].filter(Boolean);
+  if (new Set(secrets).size !== secrets.length) {
+    throw new Error('AUTH_SECRET, BLOG_NAVIGATION_TOKEN and BLOG_OAUTH_CLIENT_SECRET must be distinct.');
+  }
+}
+
+function readSecretFile(secretPath) {
+  const fd = openSync(secretPath, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const stats = fstatSync(fd);
+    if (!stats.isFile()) {
+      throw new Error('Persisted AUTH_SECRET path must be a regular file.');
+    }
+    if (stats.size > 4096) {
+      throw new Error('Persisted AUTH_SECRET file is unexpectedly large.');
+    }
+    const value = readFileSync(fd, 'utf8').trim();
+    if (value.length < 32 || /\s/.test(value)) {
+      throw new Error('Persisted AUTH_SECRET file is invalid (at least 32 non-whitespace characters required).');
+    }
+    return value;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function loadOrCreateAuthSecret(databasePath) {
+  const directory = dirname(databasePath);
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const secretPath = join(directory, authSecretFilename);
+  try {
+    return readSecretFile(secretPath);
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
+  }
+  const generated = randomBytes(32).toString('hex');
+  try {
+    writeFileSync(secretPath, `${generated}\n`, { flag: 'wx', mode: 0o600 });
+    chmodSync(secretPath, 0o600);
+    return generated;
+  } catch (error) {
+    if (error?.code === 'EEXIST') return readSecretFile(secretPath);
+    throw error;
+  }
+}
+
+export function resolveAuthSecret(config, databasePath = config.databasePath) {
+  let authSecret = config.authSecret;
+  if (!authSecret && databasePath !== ':memory:') {
+    authSecret = loadOrCreateAuthSecret(databasePath);
+  }
+  if ((config.production || config.oauth) && authSecret.trim().length < 32) {
+    throw new Error('Production requires AUTH_SECRET (at least 32 characters) or a persistent DATABASE_PATH.');
+  }
+  const resolved = authSecret === config.authSecret ? config : { ...config, authSecret };
+  assertDistinctSecrets(resolved);
+  return resolved;
 }
 
 export function readConfig(env = process.env) {
   const production = env.NODE_ENV === 'production';
   const publicOrigin = originSetting(env.PUBLIC_ORIGIN || (production ? '' : developmentOrigin), 'PUBLIC_ORIGIN', production);
+  const blogIssuer = originSetting(env.BLOG_OAUTH_ISSUER || DEFAULT_BLOG_ISSUER, 'BLOG_OAUTH_ISSUER', production);
+  const blogInternalOrigin = env.BLOG_OAUTH_INTERNAL_URL
+    ? originSetting(env.BLOG_OAUTH_INTERNAL_URL, 'BLOG_OAUTH_INTERNAL_URL')
+    : blogIssuer;
   const authSecret = env.AUTH_SECRET || '';
   const blogNavigationToken = env.BLOG_NAVIGATION_TOKEN || '';
   const username = env.AUTH_USERNAME || '';
@@ -72,8 +142,8 @@ export function readConfig(env = process.env) {
   const trustProxy = booleanSetting(env, 'TRUST_PROXY', false);
   const port = Number(env.PORT || 8787);
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('PORT must be an integer from 0 to 65535.');
-  if (production && (authSecret.trim().length < 32 || blogNavigationToken.trim().length < 32)) {
-    throw new Error('Production requires AUTH_SECRET and BLOG_NAVIGATION_TOKEN (at least 32 characters each).');
+  if (production && blogNavigationToken !== '' && blogNavigationToken.trim().length < 32) {
+    throw new Error('BLOG_NAVIGATION_TOKEN must be at least 32 characters.');
   }
   if (passwordLogin && (!username.trim() || !password)) {
     throw new Error('Password login requires AUTH_USERNAME and AUTH_PASSWORD.');
@@ -81,14 +151,15 @@ export function readConfig(env = process.env) {
   if (passwordLogin && /^\$2[aby]?\$/.test(password)) {
     throw new Error('AUTH_PASSWORD requires a password. Replace the legacy bcrypt hash or disable password login.');
   }
-  const oauth = oauthSettings(env, production, publicOrigin, authSecret);
-  if (production && !passwordLogin && !oauth) throw new Error('Production requires at least one login method.');
-  if (production && (authSecret === blogNavigationToken || oauth?.clientSecret === blogNavigationToken || oauth?.clientSecret === authSecret)) {
-    throw new Error('AUTH_SECRET, BLOG_NAVIGATION_TOKEN and BLOG_OAUTH_CLIENT_SECRET must be distinct.');
+  const oauth = oauthSettings(env, production, publicOrigin, blogIssuer, blogInternalOrigin);
+  if (authSecret !== '' && (production || oauth) && authSecret.trim().length < 32) {
+    throw new Error('AUTH_SECRET must be at least 32 characters.');
   }
-  return {
+  const config = {
     production,
     publicOrigin,
+    blogIssuer,
+    blogInternalOrigin,
     additionalOrigins: (env.ALLOWED_ORIGINS || '').split(',').map(value => value.trim()).filter(Boolean)
       .map(value => originSetting(value, 'ALLOWED_ORIGINS')),
     host: env.HOST || '127.0.0.1',
@@ -104,4 +175,6 @@ export function readConfig(env = process.env) {
     blogNavigationToken,
     oauth,
   };
+  assertDistinctSecrets(config);
+  return config;
 }

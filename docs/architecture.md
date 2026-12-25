@@ -165,6 +165,8 @@ frontend/                    Vite 构建产物（随提交入库，Docker 内会
 | 路径 | 用途 |
 |---|---|
 | `GET /api/integrations/blog/navigation` | 博客服务端读取导航，见第 6 节。**字段和行为不变** |
+| `GET/POST/DELETE /.well-known/xublog-pairing` | 博客一键配对协议（`xublog-pairing/v1`），见第 5.4 节 |
+| `GET /.well-known/xublog-app.json` | 静态应用清单（`xublog-app/v1`） |
 | `GET /healthz` | 健康检查，`{"ok":true}` |
 | `GET /api/groups-with-sites`、`GET /api/auth/status` | 旧前端兼容，只读，过渡一个版本后删除 |
 
@@ -181,13 +183,13 @@ frontend/                    Vite 构建产物（随提交入库，Docker 内会
 
 ### 5.2 站长密码登录（紧急服务端备用）
 
-沿用 `AUTH_USERNAME` / `AUTH_PASSWORD`，由 `AUTH_PASSWORD_LOGIN` 控制且**默认关闭（`false`）**。前端登录对话框永远不显示密码表单，用户只在博客域名输入凭据。仅在紧急排障时可在服务端显式设置 `AUTH_PASSWORD_LOGIN=true` 启用 `POST /api/v1/auth/login`。生产环境必须至少开启一种登录方式。
+沿用 `AUTH_USERNAME` / `AUTH_PASSWORD`，由 `AUTH_PASSWORD_LOGIN` 控制且**默认关闭（`false`）**。前端登录对话框永远不显示密码表单，用户只在博客域名输入凭据。仅在紧急排障时可在服务端显式设置 `AUTH_PASSWORD_LOGIN=true` 启用 `POST /api/v1/auth/login`。未连接博客且关闭密码登录时，Navi 仍可启动并提供公开导航，登录按钮位置显示「等待在博客后台连接」。
 
 修改站长用户名、密码或 `AUTH_SECRET` 会使所有密码登录会话失效。
 
 ### 5.3 博客账号登录（OAuth 2.1 授权码 + PKCE）
 
-Navi 是博客 OAuth 的机密客户端（`client_secret_post`），通过博客已有的动态注册接口注册一次并在博客后台绑定为第一方客户端，凭据写入 Navi 的 `.env`。
+Navi 是博客 OAuth 的机密客户端（`client_secret_post`）。推荐通过博客后台一键配对下发凭据（见第 5.4 节），也兼容在 `.env` 手工配置 OAuth 客户端和 `BLOG_NAVIGATION_TOKEN`。运行时凭据优先级为：**已配对数据库记录 → 环境变量 → 未连接**。
 
 ```text
 浏览器 → GET /api/v1/auth/blog/start?returnTo=…（常规登录）
@@ -227,6 +229,16 @@ Navi 端复核：
 
 `redirect_uri` 只由配置推导（`PUBLIC_ORIGIN`，开发环境缺省 `http://localhost:5173`），不得取自请求头。
 
+### 5.4 博客一键配对（`/.well-known/xublog-pairing`）
+
+信任边界只有一条：Navi 只认本地配置的 `BLOG_OAUTH_ISSUER`（默认 `https://zxublog.com`）。其余凭据（OAuth 客户端与导航集成令牌）均由博客端自动生成并下发，所有响应与日志均不输出任何凭据。
+
+- `GET /.well-known/xublog-pairing`（`Cache-Control: private, no-store`）：返回 `{"schemaVersion":"xublog-pairing/v1","appId":"navi","issuer":"...","publicOrigin":"...","state":"unpaired"|"paired"|"env"}`。
+- `POST /.well-known/xublog-pairing`（限流、单并发、JSON ≤ 8 KiB）：校验 `schemaVersion` 为 `xublog-pairing/v1`，`issuer` 必须严格等于本地配置（否则返回 403 `ISSUER_MISMATCH`）。随后 Navi 主动向配置的博客（优先 `BLOG_OAUTH_INTERNAL_URL`，否则 `BLOG_OAUTH_ISSUER`）发起 `POST /api/apps/pair/redeem`（`redirect: "error"`，5 秒超时），领取并校验凭据后在事务内加密写入 `blog_pairing` 表并立即生效（不重启），返回 `{"ok":true,"state":"paired","pairingId":"..."}`。任何环节失败均保留旧凭据。
+- `DELETE /.well-known/xublog-pairing`（限流、`Authorization: Bearer <integrationToken>`）：校验当前生效的数据库配对令牌后清除数据库配对并立即生效。
+- 凭据加密：`clientSecret` 与 `integrationToken` 使用 `AUTH_SECRET` 经 HKDF 派生的独立密钥做 AES-256-GCM 加密，AAD 绑定 `pairingId`、`issuer`、`resource`、`clientId` 与字段名。更换 `AUTH_SECRET` 导致无法解密时视为未配对，不崩溃。
+- 凭据变更或清除时，既有博客会话的 `verified_at` 立即回退，在下一次请求按既有复核流程重新校验。
+
 ## 6. 与博客的数据对接
 
 ```text
@@ -256,7 +268,7 @@ navi 容器 ──navi-blog-link 网络──> http://xublog:3100        （OAut
 浏览器 ──HTTPS──> zxublog.com/oauth/authorize                （授权页走公网）
 ```
 
-- 生产必须设置：`PUBLIC_ORIGIN`、`AUTH_SECRET`（≥32 字符）、`BLOG_NAVIGATION_TOKEN`；启用博客登录还需 `BLOG_OAUTH_ISSUER`、`BLOG_OAUTH_CLIENT_ID`、`BLOG_OAUTH_CLIENT_SECRET`，可选 `BLOG_OAUTH_INTERNAL_URL`（不设时用 `BLOG_OAUTH_ISSUER`）。
+- 生产必填：`PUBLIC_ORIGIN`（HTTPS 来源）。`BLOG_OAUTH_ISSUER` 默认 `https://zxublog.com`；`AUTH_SECRET` 留空时首次启动自动生成 256 位随机密钥并持久化到数据目录 `.auth-secret`（`0600`，显式配置环境变量时优先使用环境变量）；`BLOG_NAVIGATION_TOKEN` 和 OAuth 客户端不再必填，可通过博客后台一键配对下发，手工填写时仍保留强度（≥32 字符）与互不相同校验。可选 `BLOG_OAUTH_INTERNAL_URL`（不设时用 `BLOG_OAUTH_ISSUER`）。
 - 前端部署在域名根路径 `/`，不使用子路径；静态资源 `/assets/*` 长缓存，`index.html` 不缓存。
 - 数据库卷 `/app/data`，迁移在启动时自动执行；升级前先备份卷。
 

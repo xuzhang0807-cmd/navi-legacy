@@ -10,7 +10,7 @@ import { APP_ROUTES, NAVIGATION_PATH } from "../routes";
 import { ProfileSettingsDialog, userInitials } from "./ProfileSettingsDialog";
 
 export function SiteHeader() {
-  const { session, isAuthenticated, isOwner, isAdmin, canEnableEdit, isBlogOwner, openLogin } = useSession();
+  const { session, status, isAuthenticated, isOwner, isAdmin, canEnableEdit, isBlogOwner, openLogin } = useSession();
   const { editing, setEditing } = useEditMode();
   const { siteConfig } = useSiteConfig();
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -23,6 +23,7 @@ export function SiteHeader() {
   }, [siteConfig.siteIcon]);
 
   const accountName = session?.user?.name || (isOwner ? "站长" : "成员");
+  const waitingBlogConnect = status === "ready" && session !== null && !session.loginMethods.blog;
   const iconValue = siteConfig.siteIcon;
   const blogHref = safeExternalUrl(siteConfig.blogUrl);
   const showImageBrand = Boolean(iconValue && isImageIcon(iconValue) && !brandIconBroken);
@@ -82,7 +83,13 @@ export function SiteHeader() {
               </button>
             ) : (
               <>
-              <button className="btn guest-login" type="button" aria-haspopup="dialog" onClick={openLogin}><LogIn /><span>登录</span></button>
+              {waitingBlogConnect ? (
+                <button className="btn guest-login" type="button" disabled title="请在博客后台连接 Navi 后登录">
+                  <span>等待在博客后台连接</span>
+                </button>
+              ) : (
+                <button className="btn guest-login" type="button" aria-haspopup="dialog" onClick={openLogin}><LogIn /><span>登录</span></button>
+              )}
               <button
                 className="btn profile-trigger"
                 type="button"

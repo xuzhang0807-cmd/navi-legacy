@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { readConfig } from './config.js';
+import { readConfig, resolveAuthSecret } from './config.js';
 import { openDatabase } from './db/index.js';
 import { createNavigationStore } from './db/navigation.js';
+import { createPairingStore } from './db/pairing.js';
 import { createSessionStore } from './db/sessions.js';
 import { createSiteConfigStore } from './db/site-config.js';
 import { HttpError } from './http/errors.js';
@@ -10,14 +11,17 @@ import { checkOrigin, requestTarget } from './http/request.js';
 import { errorResponse, json, noContent, writeResponse } from './http/response.js';
 import { serveStatic } from './http/static.js';
 import { createBlogNavigationRoute } from './routes/integrations/blog.js';
+import { createPairingRoute } from './routes/integrations/pairing.js';
 import { createLegacyRoutes } from './routes/legacy/index.js';
 import { createV1Routes } from './routes/v1/index.js';
-import { createAuthService, guestViewer } from './services/auth.js';
+import { createAuthService, guestViewer, recheckInterval } from './services/auth.js';
 import { createNavigationService } from './services/navigation.js';
+import { createPairingService } from './services/pairing.js';
 import { createSiteConfigService } from './services/site-config.js';
 
 const integrationPath = '/api/integrations/blog/navigation';
 const appManifestPath = '/.well-known/xublog-app.json';
+const pairingPath = '/.well-known/xublog-pairing';
 const wellKnownPath = '/.well-known';
 const wellKnownPrefix = `${wellKnownPath}/`;
 const readMethods = new Set(['GET', 'HEAD']);
@@ -25,12 +29,24 @@ const apiPath = path => path === '/api' || path.startsWith('/api/');
 
 /** The caller closes the database after shutting down the HTTP server. */
 export function createNaviServer(options = {}) {
-  const config = readConfig(options.env);
-  const database = openDatabase(options.databasePath ?? config.databasePath, { legacyOwner: config.username });
-  let navigation, auth, siteConfig, health;
+  const initialConfig = readConfig(options.env);
+  const databasePath = options.databasePath ?? initialConfig.databasePath;
+  const config = resolveAuthSecret(initialConfig, databasePath);
+  const database = openDatabase(databasePath, { legacyOwner: config.username });
+  const appManifest = readFileSync(new URL('./xublog-app.json', import.meta.url), 'utf8');
+  const appId = JSON.parse(appManifest).id;
+  let navigation, pairing, auth, siteConfig, health;
   try {
     const now = options.now ?? Date.now;
-    auth = createAuthService(config, createSessionStore(database), now, options.fetch ?? fetch);
+    const request = options.fetch ?? fetch;
+    pairing = createPairingService(config, createPairingStore(database), {
+      appId,
+      now,
+      request,
+      recheckInterval,
+      ...(options.pairingTimeoutMs !== undefined ? { redeemTimeoutMs: options.pairingTimeoutMs } : {}),
+    });
+    auth = createAuthService(config, createSessionStore(database), now, request, pairing);
     navigation = createNavigationService(createNavigationStore(database), now);
     siteConfig = createSiteConfigService(createSiteConfigStore(database), config);
     health = database.prepare('SELECT 1');
@@ -40,8 +56,8 @@ export function createNaviServer(options = {}) {
   }
   const v1 = createV1Routes(config, auth, navigation, siteConfig);
   const legacy = createLegacyRoutes(auth, navigation);
-  const blogNavigation = createBlogNavigationRoute(config, navigation);
-  const appManifest = readFileSync(new URL('./xublog-app.json', import.meta.url), 'utf8');
+  const blogNavigation = createBlogNavigationRoute(pairing, navigation);
+  const pairingRoute = createPairingRoute(config, pairing);
 
   async function dispatch(context) {
     const { request, pathname } = context;
@@ -69,6 +85,9 @@ export function createNaviServer(options = {}) {
           'X-Content-Type-Options': 'nosniff',
         },
       });
+    }
+    if (pathname === pairingPath) {
+      return pairingRoute(context);
     }
     if (pathname === wellKnownPath || pathname.startsWith(wellKnownPrefix)) {
       throw new HttpError(404, 'NOT_FOUND', '静态资源不存在');
