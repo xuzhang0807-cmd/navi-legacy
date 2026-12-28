@@ -36,7 +36,7 @@ import type { NavGroup, NavSite, NavigationData } from "@/features/navigation/ty
 import { useNavigation } from "@/features/navigation/useNavigation";
 import { buildNavigationView, moveId, resolveNavigationEmptyState, shouldIncludeEmptyGroups } from "@/features/navigation/view";
 import { errorMessage, isUnauthorized, localizeError } from "@/shared/api/http";
-import { getLocale, translate, useI18n } from "@/shared/i18n";
+import { getLocale, resolveDisplaySiteTitle, translate, useI18n } from "@/shared/i18n";
 import { useToast } from "@/shared/ui/Toast";
 import { useSlashFocus } from "@/shared/ui/useSlashFocus";
 import "@/features/navigation/nav.css";
@@ -129,9 +129,11 @@ export function NavigationPage() {
 
   useSlashFocus(searchRef);
 
+  const displayTitle = resolveDisplaySiteTitle(siteConfig.siteTitle, locale);
+
   useEffect(() => {
-    document.title = `${siteConfig.siteTitle} · ${siteConfig.siteName}`;
-  }, [siteConfig.siteTitle, siteConfig.siteName]);
+    document.title = `${displayTitle} · ${siteConfig.siteName}`;
+  }, [displayTitle, siteConfig.siteName]);
 
   const syncAfterMutation = useCallback(async (kind: SyncErrorKind) => {
     const key = identityKeyRef.current;
@@ -338,7 +340,7 @@ export function NavigationPage() {
 
   return (
     <div className={`home${editing ? " is-editing-page" : ""}`}>
-      <h1 className="sr-only">{siteConfig.siteTitle}</h1>
+      <h1 className="sr-only">{displayTitle}</h1>
       {editing && (
         <p className="site-container home-edit-hint">{t("nav.editingHint")}</p>
       )}

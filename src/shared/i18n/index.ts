@@ -21,6 +21,8 @@ export {
 } from "./locale";
 export {
   MESSAGES,
+  resolveDisplaySiteDescription,
+  resolveDisplaySiteTitle,
   translate,
   translateErrorCode,
   translateLoginError,

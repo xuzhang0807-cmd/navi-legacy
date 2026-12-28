@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "@/shared/api/http";
-import { translate, useI18n, type Locale } from "@/shared/i18n";
+import { resolveDisplaySiteDescription, useI18n, type Locale } from "@/shared/i18n";
 import { isImageIcon } from "@/shared/lib/site-icons";
 import { DEFAULT_FAVICON_URL, DEFAULT_SITE_CONFIG, fetchSiteConfig, patchSiteConfig, type SiteConfig, type SiteConfigPatch } from "./site";
 import { readCachedSiteConfig, writeCachedSiteConfig } from "./site-config-cache";
@@ -33,7 +33,7 @@ function syncDocumentHead(config: SiteConfig, locale: Locale) {
     else link.removeAttribute("type");
   }
 
-  const description = config.siteDescription.trim() || translate(locale, "meta.defaultDescription", config.siteName);
+  const description = resolveDisplaySiteDescription(config.siteDescription, config.siteName, locale);
   let meta = document.querySelector<HTMLMetaElement>('meta[name="description"]');
   if (!meta) {
     meta = document.createElement("meta");

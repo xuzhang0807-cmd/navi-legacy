@@ -1,5 +1,6 @@
 import { request } from "@/shared/api/http";
 import type { ThemePreference } from "@/shared/theme/ThemeProvider";
+import { DEFAULT_SITE_DESCRIPTION, DEFAULT_SITE_OWNER, DEFAULT_SITE_TITLE } from "./site-defaults";
 
 export type SiteConfig = {
   siteName: string;
@@ -24,9 +25,9 @@ export const DEFAULT_FAVICON_URL = "/favicon.svg";
 
 /** 默认站点级文案与外链（服务端尚未返回或恢复默认时使用）。 */
 export const SITE = {
-  owner: "KazeRush",
-  title: "导航",
-  lede: "常用工具、自建服务和社区入口。博客首页的导航读的是同一份数据。",
+  owner: DEFAULT_SITE_OWNER,
+  title: DEFAULT_SITE_TITLE,
+  lede: DEFAULT_SITE_DESCRIPTION,
   blogUrl: (import.meta.env.VITE_BLOG_URL as string | undefined) || "https://zxublog.com",
 } as const;
 

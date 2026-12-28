@@ -16,7 +16,14 @@ import {
   resolveLocale,
 } from "../src/shared/i18n/locale.ts";
 import {
+  DEFAULT_SITE_DESCRIPTION,
+  DEFAULT_SITE_TITLE,
+} from "../src/shared/config/site-defaults.ts";
+import { defaultSiteConfig } from "../server/services/site-config.js";
+import {
   MESSAGES,
+  resolveDisplaySiteDescription,
+  resolveDisplaySiteTitle,
   translate,
   translateErrorCode,
   translateLoginError,
@@ -258,6 +265,40 @@ test("Intl helpers format numbers and dates with zh-CN, en-US, and id-ID", () =>
   assert.ok(formatDate("en", sampleDate).includes("2026"));
   assert.ok(formatDate("id", sampleDate).includes("2026"));
   assert.equal(formatDate("en", "not-a-date"), "");
+});
+
+test("default site title and description localize by locale while custom owner values stay verbatim", () => {
+  const serverDefaults = defaultSiteConfig();
+  assert.equal(DEFAULT_SITE_TITLE, serverDefaults.siteTitle);
+  assert.equal(DEFAULT_SITE_DESCRIPTION, serverDefaults.siteDescription);
+
+  // Built-in default title localizes across zh/en/id
+  assert.equal(resolveDisplaySiteTitle(DEFAULT_SITE_TITLE, "zh"), "导航");
+  assert.equal(resolveDisplaySiteTitle(DEFAULT_SITE_TITLE, "en"), "Navigation");
+  assert.equal(resolveDisplaySiteTitle(DEFAULT_SITE_TITLE, "id"), "Navigasi");
+  assert.equal(resolveDisplaySiteTitle("   ", "en"), "Navigation");
+
+  // Custom title edited by owner is preserved verbatim in all locales
+  for (const locale of LOCALES) {
+    assert.equal(resolveDisplaySiteTitle("工作台入口", locale), "工作台入口");
+    assert.equal(resolveDisplaySiteTitle("My Bookmarks", locale), "My Bookmarks");
+  }
+
+  // Built-in default description localizes across zh/en/id without Chinese in en/id
+  assert.equal(resolveDisplaySiteDescription(DEFAULT_SITE_DESCRIPTION, "KazeRush", "zh"), DEFAULT_SITE_DESCRIPTION);
+  const enDesc = resolveDisplaySiteDescription(DEFAULT_SITE_DESCRIPTION, "KazeRush", "en");
+  const idDesc = resolveDisplaySiteDescription(DEFAULT_SITE_DESCRIPTION, "KazeRush", "id");
+  assert.ok(enDesc.length > 0 && !CJK_RE.test(enDesc));
+  assert.ok(idDesc.length > 0 && !CJK_RE.test(idDesc));
+
+  // Empty description falls back to localized meta.defaultDescription
+  assert.equal(resolveDisplaySiteDescription("  ", "KazeRush", "en"), "KazeRush search and navigation");
+  assert.equal(resolveDisplaySiteDescription("", "KazeRush", "id"), "Pencarian dan navigasi KazeRush");
+
+  // Custom description edited by owner is preserved verbatim in all locales
+  for (const locale of LOCALES) {
+    assert.equal(resolveDisplaySiteDescription("自定义导航简介", "KazeRush", locale), "自定义导航简介");
+  }
 });
 
 test("index.html sets initial html lang from commerce-locale before first paint and flag SVGs exist", async () => {

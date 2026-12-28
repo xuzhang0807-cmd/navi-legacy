@@ -4,6 +4,7 @@
  *
  * en 和 id 均按 Messages 类型约束；任意语言缺少词条或参数不匹配时 tsc 直接报错。
  */
+import { DEFAULT_SITE_DESCRIPTION, DEFAULT_SITE_TITLE } from "../config/site-defaults.ts";
 import { formatDate, formatNumber, type Locale } from "./locale.ts";
 
 const zh = {
@@ -373,6 +374,7 @@ const zh = {
   "notFound.backSearch": "回到搜索",
   "notFound.browseNavigation": "浏览导航",
   "meta.defaultDescription": (siteName: string) => `${siteName} 的搜索与导航`,
+  "meta.defaultSiteDescription": DEFAULT_SITE_DESCRIPTION,
 
   // 通用与 HTTP 状态兜底错误
   "error.generic": "操作失败，请稍后再试。",
@@ -818,6 +820,7 @@ const en: Messages = {
   "notFound.backSearch": "Back to Search",
   "notFound.browseNavigation": "Browse Navigation",
   "meta.defaultDescription": (siteName: string) => `${siteName} search and navigation`,
+  "meta.defaultSiteDescription": "Everyday tools, self-hosted services, and community links. Shared with the blog homepage navigation.",
 
   // Generic & HTTP fallback errors
   "error.generic": "Action failed. Please try again later.",
@@ -940,7 +943,7 @@ const id: Messages = {
   "banner.manageRequiresAdmin": " Pengeditan memerlukan izin kelola.",
   "banner.viewerStillPrivate": " Anda masih dapat melihat navigasi privat secara baca saja.",
   "banner.publicStillAvailable": " Navigasi publik tetap dapat diakses.",
-  "banner.retryManage": "Ajukan ulang",
+  "banner.retryManage": "Coba aktifkan lagi",
   "banner.retryLogin": "Coba masuk lagi",
 
   // Autentikasi & Sesi
@@ -953,7 +956,7 @@ const id: Messages = {
   "auth.redirectingBlog": "Mengalihkan ke Xublog…",
   "auth.registerWithInvite": "Daftar dengan kode undangan",
   "auth.blogRedirectNote": "Anda akan dialihkan ke Xublog untuk masuk atau mendaftar. Jika blog tidak dapat dijangkau, kembali ke Navi untuk menjelajahi tautan publik.",
-  "auth.blogNotConfigured": "Masuk melalui Xublog belum dikonfigurasi di server ini. Hubungi administrator.",
+  "auth.blogNotConfigured": "Masuk dengan Xublog belum dikonfigurasi di server ini. Hubungi administrator.",
   "auth.guestNote": "Tamu dapat menjelajahi navigasi publik tanpa masuk.",
   "auth.loginFailedFallback": "Gagal masuk. Coba lagi.",
   "auth.toastSignedInAdmin": "Berhasil masuk. Kategori privat dan mode edit aktif.",
@@ -970,19 +973,19 @@ const id: Messages = {
   "loginError.ACCESS_DENIED": "Blog tidak memberikan izin yang diminta.",
   "loginError.MISSING_PERMISSION": "Akun blog ini tidak memiliki izin untuk melihat atau mengelola Navi.",
   "loginError.BLOG_UNAVAILABLE": "Blog sedang tidak dapat dijangkau. Coba lagi nanti.",
-  "loginError.BLOG_LOGIN_DISABLED": "Masuk melalui Xublog belum dikonfigurasi di server ini. Hubungi administrator.",
+  "loginError.BLOG_LOGIN_DISABLED": "Masuk dengan Xublog belum dikonfigurasi di server ini. Hubungi administrator.",
   "loginError.LOGIN_FAILED": "Proses masuk tidak selesai. Coba lagi.",
 
   // Konfirmasi perubahan belum disimpan
   "overlay.discardPrompt": "Ada perubahan yang belum disimpan. Buang perubahan?",
-  "overlay.keepEditing": "Lanjut edit",
+  "overlay.keepEditing": "Lanjutkan edit",
   "overlay.discardChanges": "Buang perubahan",
 
   // Halaman pencarian & formulir
   "search.pageTitle": (siteName: string) => `Pencarian · ${siteName}`,
-  "search.loadingQuickSites": "Memuat situs utama",
+  "search.loadingQuickSites": "Memuat situs yang sering digunakan",
   "search.loadFavoritesFailed": "Gagal memuat favorit",
-  "search.loadCommonFailed": "Gagal memuat situs utama",
+  "search.loadCommonFailed": "Gagal memuat situs yang sering digunakan",
   "search.browseAll": "Lihat semua navigasi",
   "search.emptyFavoritesTitle": "Belum ada favorit",
   "search.emptyFavoritesHint": "Buka Navigasi, klik Edit, lalu klik ikon bintang pada kartu untuk menandai favorit.",
@@ -1002,7 +1005,7 @@ const id: Messages = {
 
   // Halaman navigasi, daftar kategori, kartu
   "nav.favorites": "Favorit",
-  "nav.commonSites": "Situs utama",
+  "nav.commonSites": "Sering digunakan",
   "nav.manageInNavigation": "Kelola di Navigasi",
   "nav.siteCount": (count: number) => `${formatNumber("id", count)} situs`,
   "nav.foundCount": (count: number) => `Ditemukan ${formatNumber("id", count)} situs`,
@@ -1033,11 +1036,11 @@ const id: Messages = {
   "nav.cardUnfavoriteAria": (name: string) => `Hapus ${name} dari favorit`,
   "nav.cardFavoriteAria": (name: string) => `Tambahkan ${name} ke favorit`,
   "nav.unfavorite": "Hapus dari favorit",
-  "nav.favorite": "Favorit",
+  "nav.favorite": "Tambah ke favorit",
   "nav.loading": "Memuat navigasi",
   "nav.loadFailedTitle": "Navigasi belum dapat dimuat",
   "nav.loadFailedFallback": "Navigasi belum dapat dimuat.",
-  "nav.emptySearchTitle": (query: string) => `Tidak ada situs untuk "${query}"`,
+  "nav.emptySearchTitle": (query: string) => `Tidak ada situs yang cocok dengan "${query}"`,
   "nav.emptySearchHint": "Gunakan kata kunci lebih singkat atau hapus saringan.",
   "nav.emptyAdminTitle": "Belum ada kategori",
   "nav.emptyAdminHint": "Buat kategori terlebih dahulu, lalu tambahkan situs.",
@@ -1046,7 +1049,7 @@ const id: Messages = {
   "nav.editingHint": "Mode edit: klik kartu untuk mengedit, seret atau gunakan tombol panah untuk mengurutkan, klik bintang untuk favorit. Perubahan langsung tersimpan.",
   "nav.syncChangedFailed": (detail: string) => `Data navigasi berubah, tetapi daftar gagal dimuat ulang (${detail})`,
   "nav.syncSavedFailed": (detail: string) => `Tersimpan, tetapi daftar gagal dimuat ulang. Tampilan mungkin belum terbaru (${detail})`,
-  "nav.syncRevertedFailed": (detail: string) => `Perubahan gagal disimpan dan dikembalikan, tetapi sinkronisasi ulang gagal (${detail})`,
+  "nav.syncRevertedFailed": (detail: string) => `Perubahan gagal disimpan dan dibatalkan, tetapi sinkronisasi ulang gagal (${detail})`,
   "nav.syncRetryFailed": (detail: string) => `Sinkronisasi ulang gagal (${detail})`,
   "nav.syncNetworkHint": "Periksa koneksi lalu coba lagi.",
   "nav.syncing": "Menyinkronkan…",
@@ -1061,7 +1064,7 @@ const id: Messages = {
   "siteEditor.nameLabel": "Nama situs",
   "siteEditor.namePlaceholder": "Mis. GitHub",
   "siteEditor.urlLabel": "URL situs",
-  "siteEditor.urlHint": "https:// boleh dilewati",
+  "siteEditor.urlHint": "https:// opsional",
   "siteEditor.urlPlaceholder": "github.com",
   "siteEditor.iconLabel": "Ikon",
   "siteEditor.iconHint": "URL gambar atau maks. 8 karakter; kosongkan untuk inisial",
@@ -1131,10 +1134,10 @@ const id: Messages = {
   "settings.logoutFailed": "Permintaan keluar gagal. Coba lagi.",
   "settings.guestMode": "Mode tamu",
   "settings.guestBlogHint": "Masuk untuk melihat navigasi privat; pengeditan memerlukan izin kelola. Jika blog tidak dapat dijangkau, kembali dan jelajahi tautan publik.",
-  "settings.guestUnconfiguredHint": "Masuk melalui Xublog belum dikonfigurasi di server ini",
+  "settings.guestUnconfiguredHint": "Masuk dengan Xublog belum dikonfigurasi di server ini",
   "settings.redirecting": "Mengalihkan…",
   "settings.signInWithBlog": "Masuk dengan Xublog",
-  "settings.inviteRegister": "Daftar undangan",
+  "settings.inviteRegister": "Daftar dengan undangan",
   "settings.tabsAria": "Bagian pengaturan",
   "settings.tabPreferences": "Tampilan",
   "settings.tabSite": "Situs",
@@ -1154,12 +1157,12 @@ const id: Messages = {
   "settings.themeDarkHint": "Nyaman untuk kondisi redup",
   "settings.bgLabel": "Latar belakang",
   "settings.bgFollowSiteHint": (current: string) => `Mengikuti bawaan situs (${current})`,
-  "settings.bgCustomImage": "Gambar khusus",
+  "settings.bgCustomImage": "Gambar kustom",
   "settings.bgAmbientOnly": "Warna ambien",
   "settings.bgAmbientLocalHint": "Warna ambien saja (peramban ini)",
   "settings.bgLocalHint": "Berlaku langsung di peramban ini",
   "settings.bgOtherOptionsAria": "Opsi latar belakang lainnya",
-  "settings.bgFollowSite": "Bawaan situs",
+  "settings.bgFollowSite": "Ikuti bawaan situs",
   "settings.bgNoneOption": "Tanpa gambar",
   "settings.bgBrightness": "Kecerahan latar",
   "settings.bgPreset.beach.label": "Pantai",
@@ -1177,7 +1180,7 @@ const id: Messages = {
   "settings.siteReload": "Muat ulang",
   "settings.siteNoticeGuest": "Masuk sebagai pemilik untuk mengubah nama situs, ikon, deskripsi, dan latar bawaan.",
   "settings.siteNoticeViewerUpgrade": "Anda dalam sesi anggota baca saja. Aktifkan mode edit untuk mengubah pengaturan situs.",
-  "settings.siteNoticeReadOnly": "Hanya pemilik dengan izin kelola yang dapat mengubah pengaturan situs. Ditampilkan baca saja.",
+  "settings.siteNoticeReadOnly": "Hanya pemilik dengan izin kelola yang dapat mengubah pengaturan situs. Hanya ditampilkan dalam mode baca saja.",
   "settings.goSignIn": "Masuk",
   "settings.siteNameLabel": "Nama situs",
   "settings.siteNamePlaceholder": "Mis. KazeRush",
@@ -1208,11 +1211,11 @@ const id: Messages = {
   "settings.defaultBgClearAria": "Hapus gambar latar",
   "settings.defaultBgClearTitle": "Hapus gambar latar",
   "settings.defaultBgBrightness": "Kecerahan bawaan",
-  "settings.resetDefault": "Atur ulang",
+  "settings.resetDefault": "Kembalikan bawaan",
   "settings.saveConfig": "Simpan pengaturan",
   "settings.footHintPreferences": "Tema, latar belakang, dan mesin pencari tersimpan otomatis di peramban ini",
   "settings.footHintSite": "Masuk sebagai pemilik untuk mengubah dan menyimpan pengaturan situs",
-  "settings.footHintBackup": "Cadangan mencakup kategori dan situs publik, privat, serta catatan",
+  "settings.footHintBackup": "Cadangan mencakup semua kategori dan situs (publik maupun privat) serta catatan",
   "settings.toastSiteSaved": "Pengaturan situs disimpan",
   "settings.errSiteNameRequired": "Masukkan nama situs.",
   "settings.errSiteNameTooLong": (max: number) => `Nama situs maksimal ${max} karakter.`,
@@ -1255,6 +1258,7 @@ const id: Messages = {
   "notFound.backSearch": "Kembali ke Pencarian",
   "notFound.browseNavigation": "Lihat Navigasi",
   "meta.defaultDescription": (siteName: string) => `Pencarian dan navigasi ${siteName}`,
+  "meta.defaultSiteDescription": "Alat harian, layanan mandiri, dan tautan komunitas. Berbagi data yang sama dengan navigasi beranda blog.",
 
   // Pesan kesalahan umum & status HTTP
   "error.generic": "Tindakan gagal. Coba lagi nanti.",
@@ -1292,7 +1296,7 @@ const id: Messages = {
   "apiError.LOGIN_RATE_LIMITED": "Terlalu banyak percobaan masuk. Coba lagi nanti.",
   "apiError.INVALID_CREDENTIALS": "Nama pengguna atau kata sandi salah.",
   "apiError.PASSWORD_LOGIN_DISABLED": "Masuk dengan kata sandi dinonaktifkan.",
-  "apiError.BLOG_LOGIN_DISABLED": "Masuk melalui Xublog belum dikonfigurasi di server ini. Hubungi administrator.",
+  "apiError.BLOG_LOGIN_DISABLED": "Masuk dengan Xublog belum dikonfigurasi di server ini. Hubungi administrator.",
   "apiError.BLOG_UNAVAILABLE": "Blog sedang tidak dapat dijangkau. Coba lagi nanti.",
   "apiError.INTERNAL_ERROR": "Terjadi kesalahan pada server. Coba lagi nanti.",
   "apiError.NETWORK_ERROR": "Koneksi jaringan gagal. Periksa koneksi lalu coba lagi.",
@@ -1375,4 +1379,25 @@ export function translateLoginError(locale: Locale, code: string): string {
     return MESSAGES[locale][key] as string;
   }
   return MESSAGES[locale]["loginError.LOGIN_FAILED"];
+}
+
+/** 当导航页标题仍是内置默认值（或空）时按当前语言显示；站长自定义值原样显示。 */
+export function resolveDisplaySiteTitle(siteTitle: string, locale: Locale): string {
+  const trimmed = siteTitle.trim();
+  if (!trimmed || trimmed === DEFAULT_SITE_TITLE) {
+    return MESSAGES[locale]["route.navigation"];
+  }
+  return trimmed;
+}
+
+/** 当站点简介仍是内置默认值或留空时按当前语言显示；站长自定义值原样显示。 */
+export function resolveDisplaySiteDescription(siteDescription: string, siteName: string, locale: Locale): string {
+  const trimmed = siteDescription.trim();
+  if (!trimmed) {
+    return translate(locale, "meta.defaultDescription", siteName);
+  }
+  if (trimmed === DEFAULT_SITE_DESCRIPTION) {
+    return MESSAGES[locale]["meta.defaultSiteDescription"];
+  }
+  return trimmed;
 }
