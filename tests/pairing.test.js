@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createNaviServer } from '../server/app.js';
 import { DEFAULT_BLOG_ISSUER } from '../server/config.js';
+import { MESSAGES } from '../src/shared/i18n/messages.ts';
 import { navi, responseCookie, seedNavigation, serve } from './http-fixture.js';
 
 const pairingPath = '/.well-known/xublog-pairing';
@@ -295,7 +296,8 @@ test('fresh production install starts with only PUBLIC_ORIGIN, auto-persists AUT
 
   // Header shows the waiting-for-blog-connection label when unpaired.
   const headerSource = await readFile(new URL('../src/app/layout/SiteHeader.tsx', import.meta.url), 'utf8');
-  assert.match(headerSource, /等待在博客后台连接/);
+  assert.match(headerSource, /header\.waitingBlogConnect/);
+  assert.equal(MESSAGES.zh['header.waitingBlogConnect'], '等待在博客后台连接');
 });
 
 test('persisted .auth-secret rejects symlinks and corrupted short files', async t => {

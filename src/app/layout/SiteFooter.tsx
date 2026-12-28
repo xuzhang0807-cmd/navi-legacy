@@ -1,14 +1,16 @@
 import { useSession } from "@/features/auth/SessionProvider";
 import { useSiteConfig } from "@/shared/config/SiteConfigProvider";
+import { useI18n } from "@/shared/i18n";
 
 export function SiteFooter() {
+  const { t } = useI18n();
   const { isAdmin, canViewPrivate } = useSession();
   const { siteConfig } = useSiteConfig();
   const mode = isAdmin
-    ? "站长视图：包含私密内容"
+    ? t("footer.ownerView")
     : canViewPrivate
-      ? "成员视图：包含私密内容（只读）"
-      : "访客视图：只显示公开的导航";
+      ? t("footer.memberView")
+      : t("footer.guestView");
   return (
     <footer className="site-footer">
       <div className="site-container site-footer-inner">

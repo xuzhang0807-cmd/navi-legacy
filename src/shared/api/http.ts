@@ -1,4 +1,6 @@
 /** /api/v1 的唯一请求入口。错误格式见 docs/architecture.md 第 4 节。 */
+import { getLocale, translateErrorCode, type Locale, type MessageKey } from "@/shared/i18n";
+import { SiteIconError } from "@/shared/lib/site-icons";
 
 export const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === "true";
 
@@ -16,28 +18,17 @@ export class ApiError extends Error {
   }
 }
 
-const STATUS_MESSAGES: Record<number, string> = {
-  400: "提交的内容有误，请检查后重试。",
-  401: "登录已失效，请重新登录。",
-  403: "没有权限执行这个操作。",
-  404: "要找的内容不存在，可能已被删除。",
-  409: "内容已被修改，请刷新后重试。",
-  413: "内容太大了，请缩小图标或文字后重试。",
-  429: "操作太频繁了，请稍后再试。",
-  503: "暂时连不上博客，请稍后再试。",
-};
-
-function fallbackMessage(status: number): string {
-  return STATUS_MESSAGES[status] ?? (status >= 500 ? "服务器暂时出错了，请稍后再试。" : "请求失败，请稍后再试。");
-}
-
 function readError(status: number, body: unknown): ApiError {
   const error = body && typeof body === "object" && "error" in body ? (body as { error: unknown }).error : null;
   if (error && typeof error === "object") {
     const { code, message } = error as { code?: unknown; message?: unknown };
-    return new ApiError(status, typeof code === "string" ? code : `HTTP_${status}`, typeof message === "string" && message ? message : fallbackMessage(status));
+    return new ApiError(
+      status,
+      typeof code === "string" && code ? code : `HTTP_${status}`,
+      typeof message === "string" ? message : "",
+    );
   }
-  return new ApiError(status, `HTTP_${status}`, fallbackMessage(status));
+  return new ApiError(status, `HTTP_${status}`, "");
 }
 
 export async function request<T>(method: HttpMethod, path: string, body?: unknown): Promise<T> {
@@ -64,10 +55,30 @@ export async function request<T>(method: HttpMethod, path: string, body?: unknow
   return data as T;
 }
 
-export function errorMessage(reason: unknown, fallback = "操作失败，请稍后再试。"): string {
-  if (reason instanceof ApiError) return reason.message;
-  if (reason instanceof Error && reason.message) return reason.message;
-  return fallback;
+/**
+ * 将接口或本地校验异常映射为指定语言文案。
+ * 严格按错误码与状态码查找，不透传服务端中文 message 或未知原始异常文字。
+ */
+export function localizeError(
+  locale: Locale,
+  reason: unknown,
+  fallbackKey: MessageKey = "error.generic",
+): string {
+  if (reason instanceof ApiError) {
+    return translateErrorCode(locale, reason.code, reason.status || undefined, fallbackKey);
+  }
+  if (reason instanceof SiteIconError) {
+    return translateErrorCode(locale, reason.code, undefined, fallbackKey);
+  }
+  if (reason && typeof reason === "object" && "code" in reason && typeof (reason as { code?: unknown }).code === "string") {
+    return translateErrorCode(locale, (reason as { code: string }).code, undefined, fallbackKey);
+  }
+  return translateErrorCode(locale, undefined, undefined, fallbackKey);
+}
+
+/** 按当前界面语言翻译错误，默认读取 getLocale()。 */
+export function errorMessage(reason: unknown, fallbackKey: MessageKey = "error.generic", locale: Locale = getLocale()): string {
+  return localizeError(locale, reason, fallbackKey);
 }
 
 export function isUnauthorized(reason: unknown): boolean {

@@ -4,6 +4,7 @@ import { Eye, LogOut } from "lucide-react";
 import { useSession } from "@/features/auth/SessionProvider";
 import { resolveActiveBackground, useBackgroundPreference } from "@/shared/config/backgrounds";
 import { useSiteConfig } from "@/shared/config/SiteConfigProvider";
+import { useI18n } from "@/shared/i18n";
 import { isImageIcon } from "@/shared/lib/site-icons";
 import { SiteFooter } from "./SiteFooter";
 import { SiteHeader } from "./SiteHeader";
@@ -12,6 +13,7 @@ import { Wallpaper } from "./Wallpaper";
 import "./layout.css";
 
 export function SiteLayout() {
+  const { t } = useI18n();
   const { isOwner, previewAsGuest, setPreviewAsGuest, blogLogoutOffer, dismissBlogLogoutOffer } = useSession();
   const { siteConfig, configKnown } = useSiteConfig();
   const { mode: localBgMode, opacity: localBgOpacity } = useBackgroundPreference();
@@ -44,15 +46,17 @@ export function SiteLayout() {
       {showBackground && (
         <Wallpaper src={activeBg.src!} opacity={activeBg.opacity} onError={() => setBgBroken(true)} />
       )}
-      <a className="skip-link" href="#main">跳到正文</a>
+      <a className="skip-link" href="#main">{t("header.skipToContent")}</a>
       <SiteHeader />
       <LoginErrorBanner />
       {previewAsGuest && (
         <div className="preview-banner" role="status">
           <div className="site-container">
             <Eye aria-hidden="true" />
-            <span>正在以访客身份预览：私密分类{isOwner ? "、私密站点和备注" : "和私密站点"}都不会显示。</span>
-            <button type="button" onClick={() => setPreviewAsGuest(false)}>{isOwner ? "返回站长视图" : "返回成员视图"}</button>
+            <span>{isOwner ? t("banner.previewOwner") : t("banner.previewMember")}</span>
+            <button type="button" onClick={() => setPreviewAsGuest(false)}>
+              {isOwner ? t("banner.returnOwner") : t("banner.returnMember")}
+            </button>
           </div>
         </div>
       )}
@@ -60,10 +64,10 @@ export function SiteLayout() {
         <div className="preview-banner logout-banner" role="status">
           <div className="site-container">
             <LogOut aria-hidden="true" />
-            <span>已退出 Navi，当前为访客视图。</span>
+            <span>{t("banner.loggedOut")}</span>
             <div className="banner-actions">
-              <a className="banner-link" href={blogLogoutOffer}>同时退出 Xublog</a>
-              <button type="button" onClick={dismissBlogLogoutOffer}>关闭</button>
+              <a className="banner-link" href={blogLogoutOffer}>{t("banner.logoutBlog")}</a>
+              <button type="button" onClick={dismissBlogLogoutOffer}>{t("common.close")}</button>
             </div>
           </div>
         </div>

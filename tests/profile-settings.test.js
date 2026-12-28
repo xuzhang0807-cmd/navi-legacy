@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { MESSAGES } from '../src/shared/i18n/messages.ts';
 
 const source = path => readFile(new URL('../' + path, import.meta.url), 'utf8');
 const profile = await source('src/app/layout/ProfileSettingsDialog.tsx');
@@ -42,10 +43,18 @@ test('settings save only edited fields after loading the server baseline', async
 });
 
 test('both login entry points distinguish checking, retry and explicit unconfigured state', async () => {
-  for (const view of [profile, await source('src/features/auth/LoginDialog.tsx')]) {
-    assert.match(view, /SessionCheck/);
-    assert.match(view, /未配置|没有配置/);
-    assert.match(view, /博客.*打不开|Xublog.*打不开/);
+  const loginDialog = await source('src/features/auth/LoginDialog.tsx');
+  assert.match(profile, /SessionCheck/);
+  assert.match(profile, /settings\.guestUnconfiguredHint/);
+  assert.match(profile, /settings\.guestBlogHint/);
+  assert.match(loginDialog, /SessionCheck/);
+  assert.match(loginDialog, /auth\.blogNotConfigured/);
+  assert.match(loginDialog, /auth\.blogRedirectNote/);
+  for (const key of ['settings.guestUnconfiguredHint', 'auth.blogNotConfigured']) {
+    assert.match(MESSAGES.zh[key], /未配置|没有配置/);
+  }
+  for (const key of ['settings.guestBlogHint', 'auth.blogRedirectNote']) {
+    assert.match(MESSAGES.zh[key], /博客.*打不开|Xublog.*打不开/);
   }
   assert.match(session, /next.blogUnavailable/);
 });
@@ -64,13 +73,15 @@ test('callback notice survives reload and retry preserves anchors without replay
 
 test('guest login label stays visible and signed-in header retains account trigger', async () => {
   const header = await source('src/app/layout/SiteHeader.tsx');
-  assert.match(header, /<span>登录<\/span>/);
+  assert.match(header, /<span>\{t\("header\.signIn"\)\}<\/span>/);
+  assert.equal(MESSAGES.zh['header.signIn'], '登录');
   assert.match(header, /profile-trigger is-signed-in/);
 });
 
 test('logout closes only on success and exposes inline retry', () => {
   assert.match(profile, /if \(await logout\(\)\) onClose\(\)/);
-  assert.match(profile, /重试退出/);
+  assert.match(profile, /settings\.retrySignOut/);
+  assert.equal(MESSAGES.zh['settings.retrySignOut'], '重试退出');
 });
 
 test('settings routes close actions through the overlay draft guard', () => {

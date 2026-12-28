@@ -3,6 +3,7 @@ import {
   type CSSProperties, type FormEvent, type KeyboardEvent,
 } from "react";
 import { ArrowRight } from "lucide-react";
+import { useI18n } from "@/shared/i18n";
 import { ENGINE_VISUALS, EngineLogo, EnginePoster } from "./EngineLogo";
 import { SEARCH_ENGINES, buildSearchUrl, engineById, type SearchEngineId } from "./engines";
 import { useSearchEngine } from "./useSearchEngine";
@@ -13,6 +14,7 @@ import "./search.css";
  * 引擎仍为原生单选框：方向键切换、整组一个 Tab 位，在单选上按 Enter 同样提交。
  */
 export const SearchForm = forwardRef<HTMLInputElement>(function SearchForm(_props, ref) {
+  const { t } = useI18n();
   const [engineId, setEngineId] = useSearchEngine();
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -110,20 +112,20 @@ export const SearchForm = forwardRef<HTMLInputElement>(function SearchForm(_prop
             className="search-field-badge"
             type="button"
             onClick={cycleEngine}
-            title={`当前：${engine.name}（点击切换引擎）`}
-            aria-label={`当前搜索引擎 ${engine.name}，点击切换下一个`}
+            title={t("search.switchEngineTitle", engine.name)}
+            aria-label={t("search.switchEngineAria", engine.name)}
           >
             <span className="search-field-badge-inner" key={engineId}>
               <EngineLogo id={engineId} className="search-field-logo" />
             </span>
           </button>
-          <label className="sr-only" htmlFor="web-search">用 {engine.name} 搜索网页</label>
+          <label className="sr-only" htmlFor="web-search">{t("search.inputLabel", engine.name)}</label>
           <input
             ref={inputRef}
             id="web-search"
             type="search"
             value={query}
-            placeholder={`用 ${engine.name} 搜索…`}
+            placeholder={t("search.inputPlaceholder", engine.name)}
             enterKeyHint="search"
             autoComplete="off"
             autoCapitalize="off"
@@ -135,8 +137,8 @@ export const SearchForm = forwardRef<HTMLInputElement>(function SearchForm(_prop
             onCompositionEnd={() => { composing.current = false; holdSubmitThisTick(); }}
           />
           {query ? null : <kbd aria-hidden="true">/</kbd>}
-          <button className="search-submit" type="submit" aria-label={`用 ${engine.name} 搜索`}>
-            <span className="search-submit-label">搜索</span>
+          <button className="search-submit" type="submit" aria-label={t("search.submitAria", engine.name)}>
+            <span className="search-submit-label">{t("search.submit")}</span>
             <ArrowRight aria-hidden="true" />
           </button>
         </div>
@@ -144,7 +146,7 @@ export const SearchForm = forwardRef<HTMLInputElement>(function SearchForm(_prop
 
       {/* 紧凑居中引擎切换条 */}
       <fieldset className="search-engines">
-        <legend className="sr-only">搜索引擎</legend>
+        <legend className="sr-only">{t("search.enginesLegend")}</legend>
         <div className="search-engines-track" ref={trackRef}>
           {indicator.ready && (
             <span

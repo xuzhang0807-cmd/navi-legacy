@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { X } from "lucide-react";
+import { useI18n } from "@/shared/i18n";
 import "./overlay.css";
 
 type OverlayProps = {
@@ -25,6 +26,7 @@ const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), selec
 
 /** 带焦点管理的弹层：打开时聚焦首个控件，Tab 不会跑出面板，Esc 和点击遮罩关闭；busy 时锁定，dirty 时先确认。 */
 export function Overlay({ variant = "dialog", size = "md", title, description, onClose, children, footer, busy = false, dirty = false, onSubmit }: OverlayProps) {
+  const { t } = useI18n();
   const panelRef = useRef<HTMLDivElement & HTMLFormElement>(null);
   const titleId = useId();
   const keepRef = useRef<HTMLButtonElement>(null);
@@ -85,15 +87,15 @@ export function Overlay({ variant = "dialog", size = "md", title, description, o
           <h2 id={titleId}>{title}</h2>
           {description && <p>{description}</p>}
         </div>
-        <button className="icon-btn is-small" type="button" aria-label="关闭" disabled={busy} onClick={requestClose}><X /></button>
+        <button className="icon-btn is-small" type="button" aria-label={t("common.close")} disabled={busy} onClick={requestClose}><X aria-hidden="true" /></button>
       </header>
       <div className="overlay-body">{children}</div>
       {asking ? (
         <div className="overlay-foot" role="alertdialog" aria-labelledby={discardId}>
-          <p id={discardId} className="overlay-discard">有改动还没保存，要放弃吗？</p>
+          <p id={discardId} className="overlay-discard">{t("overlay.discardPrompt")}</p>
           <div className="overlay-foot-actions">
-            <button ref={keepRef} className="btn" type="button" onClick={keepEditing}>继续编辑</button>
-            <button className="btn-danger" type="button" onClick={onClose}>放弃改动</button>
+            <button ref={keepRef} className="btn" type="button" onClick={keepEditing}>{t("overlay.keepEditing")}</button>
+            <button className="btn-danger" type="button" onClick={onClose}>{t("overlay.discardChanges")}</button>
           </div>
         </div>
       ) : footer && <footer className="overlay-foot">{typeof footer === "function" ? footer(requestClose) : footer}</footer>}

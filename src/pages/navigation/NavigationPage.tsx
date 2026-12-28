@@ -35,13 +35,17 @@ import { SiteEditor } from "@/features/navigation/SiteEditor";
 import type { NavGroup, NavSite, NavigationData } from "@/features/navigation/types";
 import { useNavigation } from "@/features/navigation/useNavigation";
 import { buildNavigationView, moveId, resolveNavigationEmptyState, shouldIncludeEmptyGroups } from "@/features/navigation/view";
-import { errorMessage, isUnauthorized } from "@/shared/api/http";
+import { errorMessage, isUnauthorized, localizeError } from "@/shared/api/http";
+import { getLocale, translate, useI18n } from "@/shared/i18n";
 import { useToast } from "@/shared/ui/Toast";
 import { useSlashFocus } from "@/shared/ui/useSlashFocus";
 import "@/features/navigation/nav.css";
 import "./navigation.css";
 
 const byOrder = (a: NavGroup, b: NavGroup) => a.order - b.order || a.id - b.id;
+
+type SyncErrorKind = "nav.syncChangedFailed" | "nav.syncSavedFailed" | "nav.syncRevertedFailed" | "nav.syncRetryFailed";
+type SyncErrorState = { kind: SyncErrorKind; reason: unknown };
 
 /** 跟踪当前滚动到的分类，用于目录高亮。 */
 function useActiveSection(keys: string[]): [string | null, (key: string) => void] {
@@ -71,6 +75,7 @@ function useActiveSection(keys: string[]): [string | null, (key: string) => void
 
 /** 导航目录页（/navigation）：分类目录、站内筛选、编辑、排序与收藏。 */
 export function NavigationPage() {
+  const { locale, t } = useI18n();
   const toast = useToast();
   const { session, isAdmin, canViewPrivate, identityKey, openLogin, handleUnauthorized } = useSession();
   const { siteConfig } = useSiteConfig();
@@ -87,7 +92,7 @@ export function NavigationPage() {
   const { state, reload, update } = useNavigation(identityKey, { rebase: rebaseNavigation });
   const [query, setQuery] = useState("");
   const [editor, setEditor] = useState<EditorInstance | null>(null);
-  const [syncError, setSyncError] = useState("");
+  const [syncError, setSyncError] = useState<SyncErrorState | null>(null);
   const [retryingSync, setRetryingSync] = useState(false);
   const editorTokenRef = useRef(0);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -103,7 +108,7 @@ export function NavigationPage() {
 
   useEffect(() => {
     ledgerRef.current = createOptimisticLedger(identityKey);
-    setSyncError("");
+    setSyncError(null);
     setRetryingSync(false);
   }, [identityKey]);
 
@@ -128,25 +133,25 @@ export function NavigationPage() {
     document.title = `${siteConfig.siteTitle} · ${siteConfig.siteName}`;
   }, [siteConfig.siteTitle, siteConfig.siteName]);
 
-  const syncAfterMutation = useCallback(async (prefix: string) => {
+  const syncAfterMutation = useCallback(async (kind: SyncErrorKind) => {
     const key = identityKeyRef.current;
     try {
       await reload({ silent: true });
-      if (identityKeyRef.current === key) setSyncError("");
+      if (identityKeyRef.current === key) setSyncError(null);
     } catch (reason) {
       if (identityKeyRef.current !== key) return;
       if (isUnauthorized(reason)) {
-        setSyncError("");
+        setSyncError(null);
         handleUnauthorized();
         return;
       }
-      setSyncError(`${prefix}（${errorMessage(reason, "请检查网络后重试。")}）`);
+      setSyncError({ kind, reason });
     }
   }, [handleUnauthorized, reload]);
 
   useEffect(() => {
     if (identityKey === "loading") return;
-    return onNavigationChanged(() => { void syncAfterMutation("导航数据已变更，但刷新列表失败"); });
+    return onNavigationChanged(() => { void syncAfterMutation("nav.syncChangedFailed"); });
   }, [identityKey, syncAfterMutation]);
 
   // 离开目录页就退出编辑，回来时是浏览状态
@@ -180,40 +185,40 @@ export function NavigationPage() {
     try {
       await reload({ silent: true });
       if (identityKeyRef.current === key) {
-        setSyncError("");
-        toast("已重新同步导航列表");
+        setSyncError(null);
+        toast(translate(getLocale(), "nav.toastSynced"));
       }
     } catch (reason) {
       if (identityKeyRef.current !== key) return;
       if (isUnauthorized(reason)) {
-        setSyncError("");
+        setSyncError(null);
         handleUnauthorized();
         return;
       }
-      setSyncError(`重新同步失败（${errorMessage(reason, "请检查网络后重试。")}）`);
+      setSyncError({ kind: "nav.syncRetryFailed", reason });
     } finally {
       if (identityKeyRef.current === key) setRetryingSync(false);
     }
   }
 
   /** 乐观更新后提交；失败时仅回滚该次改动，并尝试与服务端重新同步。 */
-  async function commitOptimistic(op: OptimisticOp, action: () => Promise<unknown>, success?: string) {
+  async function commitOptimistic(op: OptimisticOp, action: () => Promise<unknown>, successKey?: "nav.toastFavorited" | "nav.toastUnfavorited") {
     try {
       await action();
       ledgerRef.current = commitOptimisticOp(ledgerRef.current, op);
-      if (success && identityKeyRef.current === op.identityKey) toast(success);
+      if (successKey && identityKeyRef.current === op.identityKey) toast(translate(getLocale(), successKey));
     } catch (reason) {
       const { ledger: nextLedger, rollback } = failOptimisticOp(ledgerRef.current, op);
       ledgerRef.current = nextLedger;
       if (rollback) update(rollback, op.identityKey);
       if (identityKeyRef.current !== op.identityKey) return;
       if (isUnauthorized(reason)) {
-        setSyncError("");
+        setSyncError(null);
         handleUnauthorized();
         return;
       }
       toast(errorMessage(reason), "error");
-      await syncAfterMutation("操作未保存，已撤回本次本地改动，但重新同步失败");
+      await syncAfterMutation("nav.syncRevertedFailed");
     }
   }
 
@@ -224,7 +229,7 @@ export function NavigationPage() {
     const started = beginFavoriteOp(ledger, data, siteId, next);
     ledgerRef.current = started.ledger;
     update(started.patch, identityKey);
-    void commitOptimistic(started.op, () => setFavorite(siteId, next), next ? "已收藏" : "已取消收藏");
+    void commitOptimistic(started.op, () => setFavorite(siteId, next), next ? "nav.toastFavorited" : "nav.toastUnfavorited");
   }
 
   function reorder(groupId: number, ids: number[]) {
@@ -252,7 +257,7 @@ export function NavigationPage() {
     setEditor((current) => closeEditorByToken(current, token));
     if (identityKeyRef.current !== openedBy) return;
     toast(message);
-    void syncAfterMutation("已保存，但刷新列表失败，当前显示可能不是最新状态");
+    void syncAfterMutation("nav.syncSavedFailed");
   }
 
   const groupSections = view?.sections.filter((section) => section.kind === "group") ?? [];
@@ -263,7 +268,7 @@ export function NavigationPage() {
   let content;
   if (state.status === "loading" || !session) {
     content = (
-      <div className="nav-skeleton" aria-busy="true" aria-label="正在加载导航">
+      <div className="nav-skeleton" aria-busy="true" aria-label={t("nav.loading")}>
         <div className="nav-skeleton-title" />
         <div className="nav-grid">{Array.from({ length: 8 }, (_, index) => <div key={index} className="nav-skeleton-card" />)}</div>
       </div>
@@ -272,38 +277,38 @@ export function NavigationPage() {
     content = (
       <div className="nav-empty" role="alert">
         <Compass aria-hidden="true" />
-        <strong>导航暂时无法加载</strong>
-        <p>{state.message}</p>
-        <button className="btn" type="button" onClick={() => void reload()}><RotateCw />重试</button>
+        <strong>{t("nav.loadFailedTitle")}</strong>
+        <p>{localizeError(locale, state.error, "nav.loadFailedFallback")}</p>
+        <button className="btn" type="button" onClick={() => void reload()}><RotateCw aria-hidden="true" />{t("common.retry")}</button>
       </div>
     );
   } else if (view && emptyState !== "none") {
     content = emptyState === "search" ? (
       <div className="nav-empty">
         <SearchX aria-hidden="true" />
-        <strong>没有找到和「{query.trim()}」有关的站点</strong>
-        <p>换个短一点的关键词，或者清空筛选。</p>
-        <button className="btn" type="button" onClick={() => setQuery("")}>清空筛选</button>
+        <strong>{t("nav.emptySearchTitle", query.trim())}</strong>
+        <p>{t("nav.emptySearchHint")}</p>
+        <button className="btn" type="button" onClick={() => setQuery("")}>{t("nav.clearFilter")}</button>
       </div>
     ) : emptyState === "admin-no-groups" ? (
       <div className="nav-empty">
         <FolderPlus aria-hidden="true" />
-        <strong>还没有分类</strong>
-        <p>先新建一个分类，再往里添加站点。</p>
-        <button className="btn-primary" type="button" onClick={() => openEditor({ kind: "group" })}><FolderPlus />新建分类</button>
+        <strong>{t("nav.emptyAdminTitle")}</strong>
+        <p>{t("nav.emptyAdminHint")}</p>
+        <button className="btn-primary" type="button" onClick={() => openEditor({ kind: "group" })}><FolderPlus aria-hidden="true" />{t("nav.addGroup")}</button>
       </div>
     ) : (
       <div className="nav-empty">
         <Compass aria-hidden="true" />
-        <strong>还没有公开的导航</strong>
-        <p>站长还没有公开任何站点。</p>
-        {!session.authenticated && <button className="btn" type="button" onClick={openLogin}><LogIn />登录</button>}
+        <strong>{t("nav.emptyPublicTitle")}</strong>
+        <p>{t("nav.emptyPublicHint")}</p>
+        {!session.authenticated && <button className="btn" type="button" onClick={openLogin}><LogIn aria-hidden="true" />{t("header.signIn")}</button>}
       </div>
     );
   } else if (view) {
     content = (
       <>
-        {view.query && <p className="home-result" role="status">找到 {view.matched} 个站点</p>}
+        {view.query && <p className="home-result" role="status">{t("nav.foundCount", view.matched)}</p>}
         {view.sections.map((section) => (
           <NavSection
             key={section.key}
@@ -325,7 +330,7 @@ export function NavigationPage() {
           />
         ))}
         {editing && !view.query && (
-          <button className="home-add-group" type="button" onClick={() => openEditor({ kind: "group" })}><FolderPlus />新建分类</button>
+          <button className="home-add-group" type="button" onClick={() => openEditor({ kind: "group" })}><FolderPlus aria-hidden="true" />{t("nav.addGroup")}</button>
         )}
       </>
     );
@@ -335,14 +340,14 @@ export function NavigationPage() {
     <div className={`home${editing ? " is-editing-page" : ""}`}>
       <h1 className="sr-only">{siteConfig.siteTitle}</h1>
       {editing && (
-        <p className="site-container home-edit-hint">编辑中：点卡片修改内容，拖动卡片或用方向键调整顺序，点星标收藏。改动会立即保存。</p>
+        <p className="site-container home-edit-hint">{t("nav.editingHint")}</p>
       )}
       {syncError && state.status === "ready" && (
         <div className="site-container home-sync-wrap">
           <div className="home-sync-alert" role="alert">
-            <p>{syncError}</p>
+            <p>{t(syncError.kind, localizeError(locale, syncError.reason, "nav.syncNetworkHint"))}</p>
             <button className="btn" type="button" disabled={retryingSync} onClick={() => void retrySync()}>
-              <RotateCw />{retryingSync ? "正在同步…" : "重试同步"}
+              <RotateCw aria-hidden="true" />{retryingSync ? t("nav.syncing") : t("nav.retrySync")}
             </button>
           </div>
         </div>

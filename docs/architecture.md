@@ -23,6 +23,7 @@ src/                         前端（Vite root）
   shared/                    与业务无关的公共层
     api/                     fetch 封装、错误类型、演示模式适配
     config/                  站点配置（SiteConfigProvider，附本机首屏缓存）与内置场景壁纸预设
+    i18n/                    界面语言（I18nProvider、zh/en/id 三语词典与错误码映射）
     ui/                      按钮、抽屉、对话框、提示条等基础组件
     theme/                   设计令牌、基础样式、亮暗与跟随系统主题
     lib/                     纯函数（网址、图标规范化等），可被 node --test 直接导入
@@ -67,12 +68,19 @@ frontend/                    Vite 构建产物（随提交入库，Docker 内会
 
 主题：`<html data-theme="light|dark">`，未设置时跟随系统。颜色只通过 `shared/theme/tokens.css` 的变量使用，以后新增主题就是新增一组令牌。
 
+界面语言：支持简体中文（`zh`）、英文（`en`）、印尼文（`id`），`<html lang>` 分别为 `zh-CN` / `en` / `id`，`Intl` 使用 `zh-CN` / `en-US` / `id-ID`。选择保存在 `localStorage` 的 `commerce-locale`（与博客、商店共享键名），未选或无效时默认 `zh`，不按浏览器语言猜测；存储不可用时页内切换仍生效。首屏脚本同步设置 `<html lang>`，跨标签页通过 `storage` 事件实时同步。站长录入的站点名、分类名、介绍、备注和站点配置名称以及品牌名原样展示，不翻译。
+
 ## 4. API v1
 
 所有新接口在 `/api/v1/` 下。通用规则：
 
 - 请求和响应都是 JSON，字段用 camelCase。响应头 `Cache-Control: private, no-store`。
-- 错误统一为 `{"error":{"code":"大写下划线代码","message":"中文说明"}}`，配合正确的 HTTP 状态码（400 参数错误、401 未登录、403 无权限或来源不受信任、404 不存在、409 冲突、413 请求体过大、415 内容类型不受支持、429 过于频繁、5xx 服务端错误）。
+- 错误统一为 `{"error":{"code":"大写下划线代码","message":"中文说明"}}`，配合正确的 HTTP 状态码（400 参数错误、401 未登录、403 无权限或来源不受信任、404 不存在、409 冲突、413 请求体过大、415 内容类型不受支持、429 过于频繁、5xx 服务端错误）。前端按 `code` 映射当前界面语言提示，未知 `code` 回退到对应语言的通用提示，不直接展示服务端中文 `message`。
+  - 常用与细分错误码：
+    - 鉴权与请求：`UNAUTHENTICATED`、`FORBIDDEN`、`ORIGIN_FORBIDDEN`、`FORBIDDEN_PATH`、`NOT_FOUND`、`METHOD_NOT_ALLOWED`、`INVALID_PATH`、`INVALID_BODY`、`INVALID_JSON`、`INVALID_INPUT`、`UNSUPPORTED_CONTENT_TYPE`、`BODY_TOO_LARGE`、`BACKUP_TOO_LARGE`、`LOGIN_RATE_LIMITED`、`INVALID_CREDENTIALS`、`PASSWORD_LOGIN_DISABLED`、`BLOG_LOGIN_DISABLED`、`BLOG_UNAVAILABLE`、`INTERNAL_ERROR`
+    - 导航资源与排序：`GROUP_NOT_FOUND`、`SITE_NOT_FOUND`、`ORDER_MISMATCH`
+    - 字段与媒体校验：`GROUP_NAME_REQUIRED`、`GROUP_NAME_TOO_LONG`、`SITE_NAME_REQUIRED`、`SITE_NAME_TOO_LONG`、`DESCRIPTION_TOO_LONG`、`NOTES_TOO_LONG`、`URL_REQUIRED`、`URL_SCHEME_UNSUPPORTED`、`URL_INVALID`、`ICON_FORMAT_INVALID`、`ICON_TOO_LARGE`、`ICON_PATH_INVALID`、`ICON_SCHEME_UNSUPPORTED`、`ICON_TEXT_TOO_LONG`、`SITE_CONFIG_NAME_REQUIRED`、`SITE_CONFIG_NAME_TOO_LONG`、`SITE_CONFIG_TITLE_REQUIRED`、`SITE_CONFIG_TITLE_TOO_LONG`、`SITE_CONFIG_DESCRIPTION_TOO_LONG`、`BACKGROUND_IMAGE_INVALID`、`BACKGROUND_IMAGE_TOO_LARGE`、`INVALID_THEME`、`INVALID_OPACITY`
+    - 备份导入校验：`BACKUP_FORMAT_INVALID`、`BACKUP_GROUP_MISSING`、`BACKUP_SITE_MISSING`
 - 写操作（POST / PUT / PATCH / DELETE）要求 `Origin` 与站点来源一致，有请求体时要求 `Content-Type: application/json`。导航写操作还要求有效的站长会话。登录用于创建会话，退出可重复调用，并在博客不可达时照常撤销本地会话。
 - 请求体上限 1 MiB（含 data URI 图标）。
 

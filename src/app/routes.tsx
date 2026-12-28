@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { NavigationPage } from "@/pages/navigation/NavigationPage";
+import type { MessageKey } from "@/shared/i18n";
 import { RootRoute, SearchRedirect } from "./redirects";
 
 /**
@@ -9,7 +10,7 @@ import { RootRoute, SearchRedirect } from "./redirects";
  */
 export type AppRoute = {
   path: string;
-  label: string;
+  labelKey: Extract<MessageKey, `route.${string}`>;
   status: "live" | "planned";
   /** 是否出现在页头导航 */
   inHeader: boolean;
@@ -20,9 +21,9 @@ export type AppRoute = {
 export const NAVIGATION_PATH = "/navigation";
 
 export const APP_ROUTES: AppRoute[] = [
-  { path: "/", label: "搜索", status: "live", inHeader: true, element: <RootRoute /> },
-  { path: NAVIGATION_PATH, label: "导航", status: "live", inHeader: true, element: <NavigationPage /> },
-  { path: "/news", label: "资讯", status: "planned", inHeader: true },
+  { path: "/", labelKey: "route.search", status: "live", inHeader: true, element: <RootRoute /> },
+  { path: NAVIGATION_PATH, labelKey: "route.navigation", status: "live", inHeader: true, element: <NavigationPage /> },
+  { path: "/news", labelKey: "route.news", status: "planned", inHeader: true },
   /** 旧的预留路径：跳到 / */
-  { path: "/search", label: "搜索", status: "live", inHeader: false, element: <SearchRedirect /> },
+  { path: "/search", labelKey: "route.search", status: "live", inHeader: false, element: <SearchRedirect /> },
 ];

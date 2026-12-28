@@ -5,8 +5,6 @@ export type LocalBackgroundMode = "site" | "none" | BackgroundPresetId;
 
 export type BackgroundPreset = {
   id: BackgroundPresetId;
-  label: string;
-  caption: string;
   src: string;
   /** 建议默认亮度（1 为原始全彩清晰） */
   recommendedOpacity: number;
@@ -15,29 +13,21 @@ export type BackgroundPreset = {
 export const BACKGROUND_PRESETS: readonly BackgroundPreset[] = [
   {
     id: "beach",
-    label: "海滩",
-    caption: "落日海岸 · 暖金柔光",
     src: "/backgrounds/beach.webp",
     recommendedOpacity: 1,
   },
   {
     id: "cosmos",
-    label: "宇宙",
-    caption: "深空星云 · 静谧星海",
     src: "/backgrounds/cosmos.webp",
     recommendedOpacity: 1,
   },
   {
     id: "portrait",
-    label: "美女",
-    caption: "暮色人像 · 电影柔焦",
     src: "/backgrounds/portrait.webp",
     recommendedOpacity: 1,
   },
   {
     id: "supercar",
-    label: "跑车",
-    caption: "蓝调超跑 · 雨夜流光",
     src: "/backgrounds/supercar.webp",
     recommendedOpacity: 1,
   },

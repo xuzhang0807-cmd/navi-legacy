@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, type CSSProperties, type HTMLAttributes, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { GripVertical, Lock, Settings, Star } from "lucide-react";
+import { useI18n } from "@/shared/i18n";
 import { launchCard } from "./card-burst";
 import { SiteIcon } from "./SiteIcon";
 import type { NavSite } from "./types";
@@ -99,7 +100,8 @@ function useTilt(enabled: boolean) {
  * 否则卡片抬起后指针会落到卡片外，悬停状态反复开合。
  */
 export function NavCard({ site, isPrivate, showPrivacy, editing = false, favorite = false, preview = false, dragState = null, dragProps, onEdit, onSettings, onToggleFavorite, onMove }: NavCardProps) {
-  const name = site.name.trim() || "网站名称";
+  const { t } = useI18n();
+  const name = site.name.trim() || t("nav.defaultSiteName");
   const showGear = Boolean(onSettings) && !editing && !preview;
   const interactiveTilt = !editing && !preview;
   const { faceRef, handlers } = useTilt(interactiveTilt);
@@ -148,28 +150,28 @@ export function NavCard({ site, isPrivate, showPrivacy, editing = false, favorit
         <span className="nav-card-chroma" aria-hidden="true" />
         <span className="nav-card-glare" aria-hidden="true" />
         {!preview && (editing
-          ? <button className="nav-card-hit" type="button" aria-label={`编辑 ${name}`} onClick={onEdit} />
-          : <a className="nav-card-hit" href={site.url} target="_blank" rel="noopener noreferrer" aria-label={`${name}（${displayHost(site.url)}）`} title={site.description || displayHost(site.url)} onClick={onLinkClick} />)}
+          ? <button className="nav-card-hit" type="button" aria-label={t("nav.cardEditAria", name)} onClick={onEdit} />
+          : <a className="nav-card-hit" href={site.url} target="_blank" rel="noopener noreferrer" aria-label={t("nav.cardLinkAria", name, displayHost(site.url))} title={site.description || displayHost(site.url)} onClick={onLinkClick} />)}
         <div className="nav-card-head">
           <SiteIcon icon={site.icon} name={name} />
           <h3>{name}</h3>
-          {showPrivacy && isPrivate && <span className="nav-card-lock" title="私密：仅登录后可见"><Lock /><span>私密</span></span>}
+          {showPrivacy && isPrivate && <span className="nav-card-lock" title={t("nav.privateLockTitle")}><Lock aria-hidden="true" /><span>{t("nav.privateBadge")}</span></span>}
         </div>
         {site.description && <p className="nav-card-note">{site.description}</p>}
         {showGear && (
-          <button type="button" className="nav-card-gear" aria-label={`设置 ${name}`} title="网站设置" onClick={onSettings}>
-            <Settings />
+          <button type="button" className="nav-card-gear" aria-label={t("nav.cardSettingsAria", name)} title={t("nav.cardSettingsTitle")} onClick={onSettings}>
+            <Settings aria-hidden="true" />
           </button>
         )}
         {editing && !preview && (
           <div className="nav-card-tools">
             {onMove && (
-              <button type="button" className="is-grip" aria-label={`调整 ${name} 的顺序，用方向键移动`} title="拖动或用方向键调整顺序" onKeyDown={onGripKey}>
-                <GripVertical />
+              <button type="button" className="is-grip" aria-label={t("nav.cardReorderAria", name)} title={t("nav.cardReorderTitle")} onKeyDown={onGripKey}>
+                <GripVertical aria-hidden="true" />
               </button>
             )}
-            <button type="button" className={favorite ? "is-on" : ""} aria-pressed={favorite} aria-label={favorite ? `取消收藏 ${name}` : `收藏 ${name}`} title={favorite ? "取消收藏" : "收藏"} onClick={onToggleFavorite}>
-              <Star fill={favorite ? "currentColor" : "none"} />
+            <button type="button" className={favorite ? "is-on" : ""} aria-pressed={favorite} aria-label={favorite ? t("nav.cardUnfavoriteAria", name) : t("nav.cardFavoriteAria", name)} title={favorite ? t("nav.unfavorite") : t("nav.favorite")} onClick={onToggleFavorite}>
+              <Star fill={favorite ? "currentColor" : "none"} aria-hidden="true" />
             </button>
           </div>
         )}

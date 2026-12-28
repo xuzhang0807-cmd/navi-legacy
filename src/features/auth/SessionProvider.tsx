@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { errorMessage } from "@/shared/api/http";
+import { getLocale, translate } from "@/shared/i18n";
 import { useToast } from "@/shared/ui/Toast";
 import { getSession, logout as logoutRequest, safeExternalUrl, startBlogLogin, type Session } from "./api";
 import { loginNotice, loginReturnTo } from "./urls";
@@ -108,7 +109,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setStatus("ready");
       setSession(next);
       setLoginOpen(false);
-      toast(next.role === "admin" ? "已登录，私密分类和编辑功能已打开" : "已登录，私密分类已打开");
+      toast(translate(getLocale(), next.role === "admin" ? "auth.toastSignedInAdmin" : "auth.toastSignedInViewer"));
       return true;
     }
     return false;
@@ -122,10 +123,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setNotice(null);
         setStatus("ready");
         setSession(next);
-        toast("已启用编辑权限");
+        toast(translate(getLocale(), "auth.toastEditEnabled"));
       }
     } catch (reason) {
-      toast(errorMessage(reason, "无法启用编辑，请重试。"), "error");
+      toast(errorMessage(reason, "auth.toastEnableEditFailed"), "error");
     }
   }, [toast]);
 
@@ -139,13 +140,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setSession(guestSession);
       if (wasBlog && logoutUrl) {
         setBlogLogoutOffer(logoutUrl);
-        toast("已退出 Navi，可选择同时退出 Xublog");
+        toast(translate(getLocale(), "auth.toastLoggedOutBlog"));
       } else {
         setBlogLogoutOffer(null);
-        toast("已退出，现在是访客视图");
+        toast(translate(getLocale(), "auth.toastLoggedOut"));
       }
     } catch (reason) {
-      toast(errorMessage(reason, "退出失败，请重试。"), "error");
+      toast(errorMessage(reason, "auth.toastLogoutFailed"), "error");
       return false;
     } finally {
       await refresh();
@@ -154,7 +155,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [session, refresh, toast]);
 
   const handleUnauthorized = useCallback(() => {
-    toast("登录已失效，请重新登录。", "error");
+    toast(translate(getLocale(), "auth.toastSessionExpired"), "error");
     void refresh();
   }, [refresh, toast]);
 

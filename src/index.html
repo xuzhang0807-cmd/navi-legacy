@@ -9,8 +9,12 @@
     <title>KazeRush</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <script>
-      // 在首屏渲染前应用已保存的主题，避免亮暗闪烁：先看本机选择，再看上次的站点默认主题。
-      // 键名与 shared/theme/ThemeProvider.tsx、shared/config/site-config-cache.ts 一致。
+      // 在首屏渲染前应用已保存的界面语言和主题，避免闪烁。
+      // 键名与 shared/i18n/locale.ts、shared/theme/ThemeProvider.tsx、shared/config/site-config-cache.ts 一致。
+      try {
+        var locale = localStorage.getItem("commerce-locale");
+        document.documentElement.lang = locale === "en" ? "en" : locale === "id" ? "id" : "zh-CN";
+      } catch (error) {}
       try {
         var theme = localStorage.getItem("navi.theme")
           || JSON.parse(localStorage.getItem("navi.site-config") || "{}").defaultTheme;

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { MESSAGES } from '../src/shared/i18n/messages.ts';
 import { navi } from './http-fixture.js';
 
 const TINY_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
@@ -41,25 +42,27 @@ test('PATCH /api/v1/site-config enforces owner auth, origin check, validation, a
 
   // Validation rejections
   const invalidPayloads = [
-    {},
-    { unknownField: true },
-    { siteName: '   ' },
-    { siteTitle: '' },
-    { defaultTheme: 'solarized' },
-    { blogUrl: 'javascript:alert(1)' },
-    { siteIcon: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=' },
-    { siteIcon: '/backgrounds/bad\u0007.webp' },
-    { backgroundImage: 'plain-text-not-an-image' },
-    { backgroundImage: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=' },
-    { backgroundImage: '/backgrounds/bad\u0000.webp' },
-    { backgroundImage: `data:image/png;base64,${Buffer.alloc(256 * 1024 + 1).toString('base64')}` },
-    { backgroundOpacity: 1.5 },
-    { backgroundOpacity: -0.1 },
-    { siteIcon: `data:image/png;base64,${Buffer.alloc(256 * 1024 + 1).toString('base64')}` },
+    [{}, 'INVALID_INPUT'],
+    [{ unknownField: true }, 'INVALID_INPUT'],
+    [{ siteName: '   ' }, 'SITE_CONFIG_NAME_REQUIRED'],
+    [{ siteTitle: '' }, 'SITE_CONFIG_TITLE_REQUIRED'],
+    [{ defaultTheme: 'solarized' }, 'INVALID_THEME'],
+    [{ blogUrl: 'javascript:alert(1)' }, 'URL_SCHEME_UNSUPPORTED'],
+    [{ siteIcon: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=' }, 'ICON_FORMAT_INVALID'],
+    [{ siteIcon: '/backgrounds/bad\u0007.webp' }, 'ICON_PATH_INVALID'],
+    [{ backgroundImage: 'plain-text-not-an-image' }, 'BACKGROUND_IMAGE_INVALID'],
+    [{ backgroundImage: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=' }, 'BACKGROUND_IMAGE_INVALID'],
+    [{ backgroundImage: '/backgrounds/bad\u0000.webp' }, 'BACKGROUND_IMAGE_INVALID'],
+    [{ backgroundImage: `data:image/png;base64,${Buffer.alloc(256 * 1024 + 1).toString('base64')}` }, 'BACKGROUND_IMAGE_TOO_LARGE'],
+    [{ backgroundOpacity: 1.5 }, 'INVALID_OPACITY'],
+    [{ backgroundOpacity: -0.1 }, 'INVALID_OPACITY'],
+    [{ siteIcon: `data:image/png;base64,${Buffer.alloc(256 * 1024 + 1).toString('base64')}` }, 'ICON_TOO_LARGE'],
   ];
-  for (const body of invalidPayloads) {
+  for (const [body, code] of invalidPayloads) {
     const res = await app.api('/api/v1/site-config', { method: 'PATCH', authenticated: true, body });
     assert.equal(res.response.status, 400, `Expected 400 for ${JSON.stringify(body).slice(0, 60)}`);
+    assert.equal(res.data.error.code, code, `Expected ${code} for ${JSON.stringify(body).slice(0, 60)}`);
+    assert.equal(typeof res.data.error.message, 'string');
   }
 
   // Valid update
@@ -129,12 +132,19 @@ test('SiteHeader opens ProfileSettingsDialog and excludes password login inputs'
     readFile(new URL('../src/features/navigation/NavCard.tsx', import.meta.url), 'utf8'),
   ]);
   assert.match(header, /ProfileSettingsDialog/);
-  assert.match(header, /个人配置/);
-  assert.match(dialog, /个人与站点配置/);
-  assert.match(dialog, /外观与偏好/);
-  assert.match(dialog, /站点配置/);
-  assert.match(dialog, /场景背景/);
-  assert.match(dialog, /使用 Xublog 登录/);
+  assert.match(header, /LocaleMenu/);
+  assert.match(header, /header\.settings/);
+  assert.match(dialog, /settings\.title/);
+  assert.match(dialog, /settings\.tabPreferences/);
+  assert.match(dialog, /settings\.tabSite/);
+  assert.match(dialog, /settings\.bgLabel/);
+  assert.match(dialog, /settings\.signInWithBlog/);
+  assert.equal(MESSAGES.zh['header.settings'], '个人配置');
+  assert.equal(MESSAGES.zh['settings.title'], '个人与站点配置');
+  assert.equal(MESSAGES.zh['settings.tabPreferences'], '外观与偏好');
+  assert.equal(MESSAGES.zh['settings.tabSite'], '站点配置');
+  assert.equal(MESSAGES.zh['settings.bgLabel'], '场景背景');
+  assert.equal(MESSAGES.zh['settings.signInWithBlog'], '使用 Xublog 登录');
   assert.match(searchForm, /EngineLogo/);
   assert.match(searchForm, /EnginePoster/);
   assert.match(searchForm, /search-engine-pill/);

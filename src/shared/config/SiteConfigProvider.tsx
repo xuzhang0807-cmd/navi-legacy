@@ -1,4 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ApiError } from "@/shared/api/http";
+import { translate, useI18n, type Locale } from "@/shared/i18n";
 import { isImageIcon } from "@/shared/lib/site-icons";
 import { DEFAULT_FAVICON_URL, DEFAULT_SITE_CONFIG, fetchSiteConfig, patchSiteConfig, type SiteConfig, type SiteConfigPatch } from "./site";
 import { readCachedSiteConfig, writeCachedSiteConfig } from "./site-config-cache";
@@ -16,7 +18,7 @@ type SiteConfigContextValue = {
 
 const SiteConfigContext = createContext<SiteConfigContextValue | null>(null);
 
-function syncDocumentHead(config: SiteConfig) {
+function syncDocumentHead(config: SiteConfig, locale: Locale) {
   if (typeof document === "undefined") return;
   const iconHref = config.siteIcon && isImageIcon(config.siteIcon) ? config.siteIcon : DEFAULT_FAVICON_URL;
   let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
@@ -31,7 +33,7 @@ function syncDocumentHead(config: SiteConfig) {
     else link.removeAttribute("type");
   }
 
-  const description = config.siteDescription.trim() || `${config.siteName} 的搜索与导航`;
+  const description = config.siteDescription.trim() || translate(locale, "meta.defaultDescription", config.siteName);
   let meta = document.querySelector<HTMLMetaElement>('meta[name="description"]');
   if (!meta) {
     meta = document.createElement("meta");
@@ -42,6 +44,7 @@ function syncDocumentHead(config: SiteConfig) {
 }
 
 export function SiteConfigProvider({ children }: { children: ReactNode }) {
+  const { locale } = useI18n();
   // 先用上次的配置渲染首屏，服务端返回后再校正，避免每次打开都从默认外观跳变
   const [cached] = useState(readCachedSiteConfig);
   const [siteConfig, setSiteConfig] = useState<SiteConfig>(cached ?? DEFAULT_SITE_CONFIG);
@@ -72,11 +75,11 @@ export function SiteConfigProvider({ children }: { children: ReactNode }) {
   }, [refreshSiteConfig]);
 
   useEffect(() => {
-    syncDocumentHead(siteConfig);
-  }, [siteConfig]);
+    syncDocumentHead(siteConfig, locale);
+  }, [siteConfig, locale]);
 
   const saveSiteConfig = useCallback(async (patch: SiteConfigPatch) => {
-    if (!loaded) throw new Error("请先重新读取站点配置。");
+    if (!loaded) throw new ApiError(0, "SITE_CONFIG_NOT_LOADED", "请先重新读取站点配置。");
     const updated = await patchSiteConfig(patch);
     setSiteConfig(updated);
     setLoaded(true);

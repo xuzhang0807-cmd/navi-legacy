@@ -1,4 +1,5 @@
 import { Link } from "react-router";
+import { useI18n } from "@/shared/i18n";
 import { NavCard } from "./NavCard";
 import type { QuickSites as QuickSitesData } from "./view";
 
@@ -12,13 +13,15 @@ type QuickSitesProps = {
 
 /** 搜索页的只读卡片区：直接复用 NavCard，卡片只用来打开网站，管理统一在目录页。 */
 export function QuickSites({ quick, showPrivacy, manageTo }: QuickSitesProps) {
+  const { t } = useI18n();
   const titleId = `quick-${quick.kind}-title`;
+  const title = quick.kind === "favorites" ? t("nav.favorites") : t("nav.commonSites");
   return (
     <section className="nav-section is-favorites quick-sites" aria-labelledby={titleId}>
       <header className="nav-section-head">
-        <h2 id={titleId}>{quick.title}</h2>
-        <span className="count">{quick.sites.length} 个站点</span>
-        {manageTo ? <Link className="quick-sites-manage" to={manageTo}>在导航页管理</Link> : null}
+        <h2 id={titleId}>{title}</h2>
+        <span className="count">{t("nav.siteCount", quick.sites.length)}</span>
+        {manageTo ? <Link className="quick-sites-manage" to={manageTo}>{t("nav.manageInNavigation")}</Link> : null}
       </header>
       <div className="nav-grid">
         {quick.sites.map(({ site, isPrivate }) => (

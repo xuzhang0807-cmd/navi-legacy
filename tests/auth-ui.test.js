@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { blogStartUrl, safeExternalUrl, safeReturnTo } from '../src/features/auth/urls.ts';
+import { MESSAGES } from '../src/shared/i18n/messages.ts';
 
 test('auth URL helpers build safe Blog start URLs and validate external logout URLs', () => {
   assert.equal(safeReturnTo('/folder?q=1'), '/folder?q=1');
@@ -24,8 +25,10 @@ test('LoginDialog and auth API exclude password login and render only Xublog log
     readFile(new URL('../src/features/auth/LoginDialog.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../src/features/auth/api.ts', import.meta.url), 'utf8'),
   ]);
-  assert.match(dialog, /使用 Xublog 账号登录/);
-  assert.match(dialog, /凭邀请码注册/);
+  assert.match(dialog, /auth\.blogSignIn/);
+  assert.match(dialog, /auth\.registerWithInvite/);
+  assert.match(MESSAGES.zh['auth.blogSignIn'], /使用 Xublog 账号登录/);
+  assert.match(MESSAGES.zh['auth.registerWithInvite'], /凭邀请码注册/);
   assert.match(dialog, /blogStartUrl\(returnTo\)/);
   assert.equal(/type=["']password["']|autoComplete=["']current-password["']|loginWithPassword|onPasswordLogin/.test(dialog), false);
   assert.equal(/loginWithPassword|\/auth\/login/.test(api), false);
@@ -38,5 +41,6 @@ test('sign-out offers 同时退出 Xublog via the server-provided blogLogoutUrl'
   ]);
   assert.match(provider, /safeExternalUrl\(session\?\.blogLogoutUrl\)/);
   assert.match(provider, /setBlogLogoutOffer\(logoutUrl\)/);
-  assert.match(layout, /href=\{blogLogoutOffer\}>同时退出 Xublog<\/a>/);
+  assert.match(layout, /href=\{blogLogoutOffer\}>\{t\("banner\.logoutBlog"\)\}<\/a>/);
+  assert.equal(MESSAGES.zh['banner.logoutBlog'], '同时退出 Xublog');
 });

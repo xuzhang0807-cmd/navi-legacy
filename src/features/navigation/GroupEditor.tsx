@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Globe, Lock, Trash2 } from "lucide-react";
-import { errorMessage, isUnauthorized } from "@/shared/api/http";
+import { isUnauthorized, localizeError } from "@/shared/api/http";
+import { useI18n, type Locale, type MessageKey, type Translator } from "@/shared/i18n";
 import { Overlay } from "@/shared/ui/Overlay";
 import { createGroup, deleteGroup, updateGroup } from "./api";
 import { createInitialGroupDraft, isGroupDraftDirty, type GroupDraft } from "./editor-state";
@@ -14,11 +15,24 @@ type GroupEditorProps = {
   onUnauthorized: () => void;
 };
 
+type GroupEditorError =
+  | { kind: "key"; key: MessageKey }
+  | { kind: "max"; max: number }
+  | { kind: "reason"; reason: unknown; fallback: MessageKey };
+
+function renderError(error: GroupEditorError | null, locale: Locale, t: Translator): string {
+  if (!error) return "";
+  if (error.kind === "key") return t(error.key as never);
+  if (error.kind === "max") return t("groupEditor.errNameTooLong", error.max);
+  return localizeError(locale, error.reason, error.fallback);
+}
+
 export function GroupEditor({ group, onClose, onDone, onUnauthorized }: GroupEditorProps) {
+  const { locale, t } = useI18n();
   const [initial] = useState<GroupDraft>(() => createInitialGroupDraft(group));
   const [name, setName] = useState(initial.name);
   const [isPublic, setIsPublic] = useState(initial.isPublic);
-  const [error, setError] = useState("");
+  const [errorState, setErrorState] = useState<GroupEditorError | null>(null);
   const [pending, setPending] = useState<null | "save" | "delete">(null);
   const busy = pending !== null;
   const busyRef = useRef(false);
@@ -42,7 +56,13 @@ export function GroupEditor({ group, onClose, onDone, onUnauthorized }: GroupEdi
       onDone(message);
     } catch (reason) {
       if (isUnauthorized(reason)) { onUnauthorized(); onClose(); return; }
-      if (mountedRef.current) setError(errorMessage(reason, kind === "delete" ? "删除失败，请重试。" : "保存失败，请重试。"));
+      if (mountedRef.current) {
+        setErrorState({
+          kind: "reason",
+          reason,
+          fallback: kind === "delete" ? "siteEditor.errDeleteFailed" : "siteEditor.errSaveFailed",
+        });
+      }
     } finally {
       busyRef.current = false;
       if (mountedRef.current) setPending(null);
@@ -52,35 +72,46 @@ export function GroupEditor({ group, onClose, onDone, onUnauthorized }: GroupEdi
   function save() {
     if (busyRef.current) return;
     const value = name.trim();
-    if (!value) { setError("请填写分类名称。"); return; }
-    if ([...value].length > LIMITS.groupName) { setError(`分类名称请控制在 ${LIMITS.groupName} 个字以内。`); return; }
-    void run("save", () => (group ? updateGroup(group.id, { name: value, isPublic }) : createGroup({ name: value, isPublic })), group ? "分类已保存" : "已新建分类");
+    if (!value) { setErrorState({ kind: "key", key: "groupEditor.errNameRequired" }); return; }
+    if ([...value].length > LIMITS.groupName) { setErrorState({ kind: "max", max: LIMITS.groupName }); return; }
+    void run(
+      "save",
+      () => (group ? updateGroup(group.id, { name: value, isPublic }) : createGroup({ name: value, isPublic })),
+      group ? t("groupEditor.toastSaved") : t("groupEditor.toastCreated"),
+    );
   }
 
   function remove() {
     if (!group || busyRef.current) return;
     if (!confirmDelete) { setConfirmDelete(true); return; }
-    void run("delete", () => deleteGroup(group.id), `已删除分类「${group.name}」`);
+    void run("delete", () => deleteGroup(group.id), t("groupEditor.toastDeleted", group.name));
   }
+
+  const errorText = renderError(errorState, locale, t);
 
   const footer = (requestClose: () => void) => (
     <>
       {group && (
         <button className={confirmDelete ? "btn-danger" : "btn"} type="button" disabled={busy} onClick={remove}>
-          <Trash2 />{pending === "delete" ? "正在删除…" : confirmDelete ? (siteCount ? `确认删除，连同 ${siteCount} 个站点` : "再点一次，确认删除") : "删除分类"}
+          <Trash2 aria-hidden="true" />
+          {pending === "delete"
+            ? t("common.deleting")
+            : confirmDelete
+              ? (siteCount ? t("groupEditor.confirmDeleteWithSites", siteCount) : t("groupEditor.confirmDeleteEmpty"))
+              : t("groupEditor.deleteButton")}
         </button>
       )}
       <div className="overlay-foot-actions">
-        <button className="btn" type="button" disabled={busy} onClick={requestClose}>取消</button>
-        <button className="btn-primary" type="submit" disabled={busy}>{pending === "save" ? "正在保存…" : "保存"}</button>
+        <button className="btn" type="button" disabled={busy} onClick={requestClose}>{t("common.cancel")}</button>
+        <button className="btn-primary" type="submit" disabled={busy}>{pending === "save" ? t("common.saving") : t("common.save")}</button>
       </div>
     </>
   );
 
   return (
     <Overlay
-      title={group ? "编辑分类" : "新建分类"}
-      description="分类是导航的一级结构，可以整组设为私密。"
+      title={group ? t("groupEditor.titleEdit") : t("groupEditor.titleCreate")}
+      description={t("groupEditor.description")}
       busy={busy}
       dirty={dirty}
       onClose={onClose}
@@ -88,13 +119,13 @@ export function GroupEditor({ group, onClose, onDone, onUnauthorized }: GroupEdi
       footer={footer}
     >
       <label className="field">
-        <span className="field-label">分类名称</span>
-        <input className="input" data-autofocus disabled={busy} value={name} maxLength={LIMITS.groupName} placeholder="例如：自建服务" onChange={(event) => { setName(event.target.value); setError(""); }} />
+        <span className="field-label">{t("groupEditor.nameLabel")}</span>
+        <input className="input" data-autofocus disabled={busy} value={name} maxLength={LIMITS.groupName} placeholder={t("groupEditor.namePlaceholder")} onChange={(event) => { setName(event.target.value); setErrorState(null); }} />
       </label>
       <div className="field">
-        <span className="field-label" aria-hidden="true">谁能看到</span>
+        <span className="field-label" aria-hidden="true">{t("groupEditor.visibilityLabel")}</span>
         <fieldset className="editor-fieldset">
-          <legend className="sr-only">谁能看到</legend>
+          <legend className="sr-only">{t("groupEditor.visibilityLabel")}</legend>
           <div className="editor-visibility">
             <label className="editor-visibility-option">
               <input
@@ -104,10 +135,10 @@ export function GroupEditor({ group, onClose, onDone, onUnauthorized }: GroupEdi
                 value="public"
                 checked={isPublic}
                 disabled={busy}
-                onChange={() => { setIsPublic(true); setError(""); }}
+                onChange={() => { setIsPublic(true); setErrorState(null); }}
               />
               <span className="editor-visibility-card">
-                <Globe aria-hidden="true" /><strong>公开</strong><small>公开站点对访客可见</small>
+                <Globe aria-hidden="true" /><strong>{t("siteEditor.publicLabel")}</strong><small>{t("groupEditor.publicHint")}</small>
               </span>
             </label>
             <label className="editor-visibility-option">
@@ -118,16 +149,16 @@ export function GroupEditor({ group, onClose, onDone, onUnauthorized }: GroupEdi
                 value="private"
                 checked={!isPublic}
                 disabled={busy}
-                onChange={() => { setIsPublic(false); setError(""); }}
+                onChange={() => { setIsPublic(false); setErrorState(null); }}
               />
               <span className="editor-visibility-card">
-                <Lock aria-hidden="true" /><strong>私密</strong><small>有 Navi 使用权限的用户登录后可见</small>
+                <Lock aria-hidden="true" /><strong>{t("siteEditor.privateLabel")}</strong><small>{t("groupEditor.privateHint")}</small>
               </span>
             </label>
           </div>
         </fieldset>
       </div>
-      {error && <div className="form-error" role="alert">{error}</div>}
+      {errorText && <div className="form-error" role="alert">{errorText}</div>}
     </Overlay>
   );
 }

@@ -1,4 +1,5 @@
 import { useId } from "react";
+import { useI18n } from "@/shared/i18n";
 import type { SearchEngineId } from "./engines";
 
 export type EngineVisual = {
@@ -6,7 +7,6 @@ export type EngineVisual = {
   glowA: string;
   glowB: string;
   glowC: string;
-  tagline: string;
 };
 
 export const ENGINE_VISUALS: Record<SearchEngineId, EngineVisual> = {
@@ -15,21 +15,18 @@ export const ENGINE_VISUALS: Record<SearchEngineId, EngineVisual> = {
     glowA: "#4285F4",
     glowB: "#EA4335",
     glowC: "#34A853",
-    tagline: "全球网页 · 即刻直达",
   },
   bing: {
     accent: "#0EA5E9",
     glowA: "#38BDF8",
     glowB: "#0284C7",
     glowC: "#14B8A6",
-    tagline: "Microsoft Bing · 智搜图文",
   },
   duckduckgo: {
     accent: "#DE5833",
     glowA: "#FB923C",
     glowB: "#DE5833",
     glowC: "#FACC15",
-    tagline: "DuckDuckGo · 无追踪隐私搜索",
   },
 };
 
@@ -79,6 +76,9 @@ export function EngineLogo({ id, className }: { id: SearchEngineId; className?: 
 
 /** 居中特色引擎主视觉海报：选中不同引擎时展示对应品牌大徽标与定制艺术字标。 */
 export function EnginePoster({ id }: { id: SearchEngineId }) {
+  const { t } = useI18n();
+  const tagline = t(`search.tagline.${id}`);
+
   if (id === "google") {
     return (
       <div className="engine-poster is-google" key="google" aria-hidden="true">
@@ -95,7 +95,7 @@ export function EnginePoster({ id }: { id: SearchEngineId }) {
         </div>
         <span className="engine-poster-sub">
           <span className="engine-poster-dot" />
-          {ENGINE_VISUALS.google.tagline}
+          {tagline}
         </span>
       </div>
     );
@@ -116,7 +116,7 @@ export function EnginePoster({ id }: { id: SearchEngineId }) {
         </div>
         <span className="engine-poster-sub">
           <span className="engine-poster-dot" />
-          {ENGINE_VISUALS.bing.tagline}
+          {tagline}
         </span>
       </div>
     );
@@ -135,7 +135,7 @@ export function EnginePoster({ id }: { id: SearchEngineId }) {
       </div>
       <span className="engine-poster-sub">
         <span className="engine-poster-dot" />
-        {ENGINE_VISUALS.duckduckgo.tagline}
+        {tagline}
       </span>
     </div>
   );

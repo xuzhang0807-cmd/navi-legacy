@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { MESSAGES } from "../src/shared/i18n/messages.ts";
 import {
   canManageIdentity,
   closeEditorByToken,
@@ -128,5 +129,6 @@ test("SiteEditor and GroupEditor wire Overlay busy/dirty/requestClose and use na
   assert.match(editorCss, /\.editor-visibility-option input:focus-visible \+ \.editor-visibility-card/);
 
   assert.match(navigationPage, /key=\{activeEditor\.token\}/);
-  assert.match(navigationPage, /重试同步/);
+  assert.match(navigationPage, /nav\.retrySync/);
+  assert.equal(MESSAGES.zh["nav.retrySync"], "重试同步");
 });

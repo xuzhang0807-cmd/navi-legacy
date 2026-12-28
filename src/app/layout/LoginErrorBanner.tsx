@@ -2,8 +2,10 @@ import { useEffect } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { useSession } from "@/features/auth/SessionProvider";
 import { loginReturnTo } from "@/features/auth/urls";
+import { translateLoginError, useI18n } from "@/shared/i18n";
 
 export function LoginErrorBanner() {
+  const { locale, t } = useI18n();
   const { notice, dismissNotice, session, enableEdit, openLogin } = useSession();
   const location = useLocation();
   const navigate = useNavigate();
@@ -32,14 +34,16 @@ export function LoginErrorBanner() {
     <div className="preview-banner" role="alert">
       <div className="site-container">
         <span>
-          {notice.manage ? "申请编辑未成功。" : "登录未成功。"}{notice.message}
-          {notice.manage && "编辑需要管理权限。"}{viewer ? "你仍可只读浏览私密导航。" : "公开导航可以照常浏览。"}
+          {notice.manage ? t("banner.manageRequestFailed") : t("banner.loginFailed")}
+          {translateLoginError(locale, notice.code)}
+          {notice.manage && t("banner.manageRequiresAdmin")}
+          {viewer ? t("banner.viewerStillPrivate") : t("banner.publicStillAvailable")}
         </span>
         <div className="banner-actions">
           <button type="button" onClick={notice.manage ? () => void enableEdit() : openLogin}>
-            {notice.manage ? "重新申请编辑" : "重试登录"}
+            {notice.manage ? t("banner.retryManage") : t("banner.retryLogin")}
           </button>
-          <button type="button" onClick={dismissNotice}>关闭</button>
+          <button type="button" onClick={dismissNotice}>{t("common.close")}</button>
         </div>
       </div>
     </div>

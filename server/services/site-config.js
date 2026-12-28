@@ -2,7 +2,7 @@ import { isImageIcon, normalizeIconInput, normalizeWebsiteUrl } from '../../src/
 import { HttpError } from '../http/errors.js';
 import { object } from './navigation-validation.js';
 
-const invalid = message => new HttpError(400, 'INVALID_INPUT', message);
+const invalid = (message, code = 'INVALID_INPUT') => new HttpError(400, code, message);
 
 const ALLOWED_FIELDS = [
   'siteName',
@@ -18,81 +18,85 @@ const ALLOWED_FIELDS = [
 const THEMES = new Set(['system', 'light', 'dark']);
 const MAX_DATA_URI_BYTES = 256 * 1024;
 
-function validateDataUriSize(value, label) {
+function validateDataUriSize(value, label, codes) {
   if (!/^data:/i.test(value)) return;
   const encoded = value.slice(value.indexOf(',') + 1).replace(/[\r\n]/g, '');
   const unpadded = encoded.replace(/={1,2}$/, '');
   if (!unpadded || unpadded.includes('=') || unpadded.length % 4 === 1
     || (unpadded !== encoded && encoded.length % 4 !== 0)) {
-    throw invalid(`${label}的 Base64 数据无效`);
+    throw invalid(`${label}的 Base64 数据无效`, codes.format);
   }
   if (Math.floor(unpadded.length * 3 / 4) > MAX_DATA_URI_BYTES) {
-    throw invalid(`${label}最大为 256 KiB`);
+    throw invalid(`${label}最大为 256 KiB`, codes.tooLarge);
   }
 }
 
-function validateText(value, label, max, required = false) {
+function validateText(value, label, max, required = false, codes = {}) {
   if (typeof value !== 'string') throw invalid(`${label}必须是文字`);
   const result = value.trim();
-  if (required && !result) throw invalid(`${label}不能为空`);
-  if ([...result].length > max) throw invalid(`${label}最多 ${max} 个字符`);
+  if (required && !result) throw invalid(`${label}不能为空`, codes.required ?? 'INVALID_INPUT');
+  if ([...result].length > max) throw invalid(`${label}最多 ${max} 个字符`, codes.tooLong ?? 'INVALID_INPUT');
   return result;
 }
 
 function validateIcon(value) {
   if (value === null) return null;
-  if (typeof value !== 'string') throw invalid('站点图标必须是文字或图片地址');
+  if (typeof value !== 'string') throw invalid('站点图标必须是文字或图片地址', 'ICON_FORMAT_INVALID');
   let normalized;
   try {
     normalized = normalizeIconInput(value);
   } catch (error) {
-    throw invalid(error.message);
+    throw invalid(error.message, typeof error?.code === 'string' ? error.code : 'ICON_FORMAT_INVALID');
   }
   if (!normalized) return null;
-  validateDataUriSize(normalized, '站点图标');
+  validateDataUriSize(normalized, '站点图标', { format: 'ICON_FORMAT_INVALID', tooLarge: 'ICON_TOO_LARGE' });
   return normalized;
 }
 
 function validateBackgroundImage(value) {
   if (value === null) return null;
-  if (typeof value !== 'string') throw invalid('背景图片必须是图片地址');
+  if (typeof value !== 'string') throw invalid('背景图片必须是图片地址', 'BACKGROUND_IMAGE_INVALID');
   const trimmed = value.trim();
   if (!trimmed) return null;
   let normalized;
   try {
     normalized = normalizeIconInput(trimmed);
   } catch (error) {
-    throw invalid(error.message.replace(/^图标/, '背景图片'));
+    const code = error?.code === 'ICON_TOO_LARGE' ? 'BACKGROUND_IMAGE_TOO_LARGE' : 'BACKGROUND_IMAGE_INVALID';
+    throw invalid(error.message.replace(/^图标/, '背景图片'), code);
   }
   if (!normalized || !isImageIcon(normalized)) {
-    throw invalid('背景图片请填写 http(s):// 图片地址、站内路径或上传图片');
+    throw invalid('背景图片请填写 http(s):// 图片地址、站内路径或上传图片', 'BACKGROUND_IMAGE_INVALID');
   }
-  validateDataUriSize(normalized, '背景图片');
+  validateDataUriSize(normalized, '背景图片', {
+    format: 'BACKGROUND_IMAGE_INVALID',
+    tooLarge: 'BACKGROUND_IMAGE_TOO_LARGE',
+  });
   return normalized;
 }
 
 function validateBlogUrl(value) {
   if (value === null) return null;
-  if (typeof value !== 'string') throw invalid('博客地址必须是文字');
+  if (typeof value !== 'string') throw invalid('博客地址必须是文字', 'URL_INVALID');
   const trimmed = value.trim();
   if (!trimmed) return null;
   try {
     return normalizeWebsiteUrl(trimmed);
   } catch (error) {
-    throw invalid(error.message);
+    throw invalid(error.message, typeof error?.code === 'string' ? error.code : 'URL_INVALID');
   }
 }
 
 function validateTheme(value) {
   if (typeof value !== 'string' || !THEMES.has(value)) {
-    throw invalid('默认主题必须为 system、light 或 dark');
+    throw invalid('默认主题必须为 system、light 或 dark', 'INVALID_THEME');
   }
   return value;
 }
 
 function validateOpacity(value) {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 1) {
-    throw invalid('背景不透明度必须是 0 到 1 之间的数字');
+    throw invalid('背景不透明度必须是 0 到 1 之间的数字', 'INVALID_OPACITY');
   }
   return Math.round(value * 100) / 100;
 }
@@ -117,9 +121,23 @@ export function siteConfigPatchInput(body) {
   if (keys.some(key => !ALLOWED_FIELDS.includes(key))) throw invalid('请求中包含未知站点配置字段');
 
   const patch = {};
-  if (Object.hasOwn(body, 'siteName')) patch.siteName = validateText(body.siteName, '站点名称', 40, true);
-  if (Object.hasOwn(body, 'siteTitle')) patch.siteTitle = validateText(body.siteTitle, '导航页标题', 40, true);
-  if (Object.hasOwn(body, 'siteDescription')) patch.siteDescription = validateText(body.siteDescription, '站点简介', 180, false);
+  if (Object.hasOwn(body, 'siteName')) {
+    patch.siteName = validateText(body.siteName, '站点名称', 40, true, {
+      required: 'SITE_CONFIG_NAME_REQUIRED',
+      tooLong: 'SITE_CONFIG_NAME_TOO_LONG',
+    });
+  }
+  if (Object.hasOwn(body, 'siteTitle')) {
+    patch.siteTitle = validateText(body.siteTitle, '导航页标题', 40, true, {
+      required: 'SITE_CONFIG_TITLE_REQUIRED',
+      tooLong: 'SITE_CONFIG_TITLE_TOO_LONG',
+    });
+  }
+  if (Object.hasOwn(body, 'siteDescription')) {
+    patch.siteDescription = validateText(body.siteDescription, '站点简介', 180, false, {
+      tooLong: 'SITE_CONFIG_DESCRIPTION_TOO_LONG',
+    });
+  }
   if (Object.hasOwn(body, 'siteIcon')) patch.siteIcon = validateIcon(body.siteIcon);
   if (Object.hasOwn(body, 'blogUrl')) patch.blogUrl = validateBlogUrl(body.blogUrl);
   if (Object.hasOwn(body, 'defaultTheme')) patch.defaultTheme = validateTheme(body.defaultTheme);

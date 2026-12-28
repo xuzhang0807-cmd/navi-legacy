@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { errorMessage } from "@/shared/api/http";
 import { fetchNavigation } from "./api";
 import type { NavigationData } from "./types";
 
 export type NavigationState =
   | { status: "loading" }
-  | { status: "error"; message: string }
+  | { status: "error"; error: unknown }
   | { status: "ready"; data: NavigationData };
 
 type Entry = { key: string; state: NavigationState };
@@ -47,8 +46,7 @@ export function useNavigation(identityKey: string, options?: UseNavigationOption
       }
     } catch (reason) {
       if (id !== seq.current) return;
-      const message = errorMessage(reason, "导航暂时无法加载。");
-      setEntry((current) => (options.silent && current.key === key && current.state.status === "ready" ? current : { key, state: { status: "error", message } }));
+      setEntry((current) => (options.silent && current.key === key && current.state.status === "ready" ? current : { key, state: { status: "error", error: reason } }));
       if (options.silent) throw reason;
     }
   }, []);

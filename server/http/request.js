@@ -60,7 +60,11 @@ export function cookie(request, key) {
   return matches.length === 1 ? matches[0].slice(prefix.length) : undefined;
 }
 
-const bodyTooLarge = limit => new HttpError(413, 'BODY_TOO_LARGE', `请求体过大，最大允许 ${limit / 1024 ** 2} MiB`);
+const bodyTooLarge = limit => new HttpError(
+  413,
+  limit === BACKUP_IMPORT_BYTES ? 'BACKUP_TOO_LARGE' : 'BODY_TOO_LARGE',
+  `请求体过大，最大允许 ${limit / 1024 ** 2} MiB`,
+);
 
 export async function readJson(request, required, maxBodySize = defaultBodyBytes) {
   if (Number(request.headers['content-length']) > maxBodySize) throw bodyTooLarge(maxBodySize);

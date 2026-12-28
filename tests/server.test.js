@@ -259,8 +259,13 @@ test('group CRUD validates fields and deleting a group cascades to sites and fav
   const { api, login, database } = await navi(t);
   await login();
   const write = (method, path, body) => api(v1 + path, { method, body, authenticated: true });
-  for (const body of [{ name: ' ' }, { ...newGroup, name: '字'.repeat(41) }, { ...newGroup, isPublic: 1 }, { ...newGroup, order: 4 }]) {
-    expectError(await write('POST', '/groups', body), 400, 'INVALID_INPUT');
+  for (const [body, code] of [
+    [{ name: ' ' }, 'GROUP_NAME_REQUIRED'],
+    [{ ...newGroup, name: '字'.repeat(41) }, 'GROUP_NAME_TOO_LONG'],
+    [{ ...newGroup, isPublic: 1 }, 'INVALID_INPUT'],
+    [{ ...newGroup, order: 4 }, 'INVALID_INPUT'],
+  ]) {
+    expectError(await write('POST', '/groups', body), 400, code);
   }
   const group = await write('POST', '/groups', { name: ` ${'字'.repeat(40)} `, isPublic: false });
   assert.equal(group.response.status, 201);
@@ -290,13 +295,20 @@ test('site CRUD validates text, URLs and visibility and appends a moved site to 
   seedNavigation(database);
   await login();
   const write = (method, path, body) => api(v1 + path, { method, body, authenticated: true });
-  for (const patch of [
-    { name: ' ' }, { name: '字'.repeat(61) }, { description: '字'.repeat(181) }, { notes: '字'.repeat(501) },
-    { isPublic: 0 }, { groupId: '1' }, { url: 'https://user:password@example.com/' },
-    { url: 'javascript:alert(1)' }, { url: 'ftp://example.com' }, { url: 'https://bad host.com' },
+  for (const [patch, code] of [
+    [{ name: ' ' }, 'SITE_NAME_REQUIRED'],
+    [{ name: '字'.repeat(61) }, 'SITE_NAME_TOO_LONG'],
+    [{ description: '字'.repeat(181) }, 'DESCRIPTION_TOO_LONG'],
+    [{ notes: '字'.repeat(501) }, 'NOTES_TOO_LONG'],
+    [{ isPublic: 0 }, 'INVALID_INPUT'],
+    [{ groupId: '1' }, 'INVALID_INPUT'],
+    [{ url: 'https://user:password@example.com/' }, 'URL_INVALID'],
+    [{ url: 'javascript:alert(1)' }, 'URL_SCHEME_UNSUPPORTED'],
+    [{ url: 'ftp://example.com' }, 'URL_SCHEME_UNSUPPORTED'],
+    [{ url: 'https://bad host.com' }, 'URL_INVALID'],
   ]) {
-    expectError(await write('POST', '/sites', { ...newSite, ...patch }), 400, 'INVALID_INPUT');
-    expectError(await write('PATCH', '/sites/10', patch), 400, 'INVALID_INPUT');
+    expectError(await write('POST', '/sites', { ...newSite, ...patch }), 400, code);
+    expectError(await write('PATCH', '/sites/10', patch), 400, code);
   }
   expectError(await write('POST', '/sites', { ...newSite, groupId: 999 }), 404, 'GROUP_NOT_FOUND');
   expectError(await write('PATCH', '/sites/10', { groupId: 999 }), 404, 'GROUP_NOT_FOUND');
@@ -338,13 +350,19 @@ test('icons share frontend normalization with an exact 256 KiB decoded limit', a
     assert.equal(created.response.status, 201);
     assert.equal(created.data.icon, output);
   }
-  for (const icon of ['javascript:alert(1)', 'file:///secret', 'data:image/svg+xml;base64,PHN2Zz4=',
-    'https://user:pass@example.com/icon', 'long-icon-text', 'data:image/png;base64,a===']) {
-    expectError(await patch(icon), 400, 'INVALID_INPUT');
+  for (const [icon, code] of [
+    ['javascript:alert(1)', 'ICON_SCHEME_UNSUPPORTED'],
+    ['file:///secret', 'URL_SCHEME_UNSUPPORTED'],
+    ['data:image/svg+xml;base64,PHN2Zz4=', 'ICON_FORMAT_INVALID'],
+    ['https://user:pass@example.com/icon', 'URL_INVALID'],
+    ['long-icon-text', 'ICON_TEXT_TOO_LONG'],
+    ['data:image/png;base64,a===', 'ICON_FORMAT_INVALID'],
+  ]) {
+    expectError(await patch(icon), 400, code);
   }
   const raster = bytes => `data:image/png;base64,${Buffer.alloc(bytes).toString('base64')}`;
   assert.equal((await patch(raster(256 * 1024))).response.status, 200);
-  expectError(await patch(raster(256 * 1024 + 1)), 400, 'INVALID_INPUT');
+  expectError(await patch(raster(256 * 1024 + 1)), 400, 'ICON_TOO_LARGE');
 });
 
 test('group and site sorting require the exact ID set and update only the targeted scope', async t => {
@@ -402,9 +420,9 @@ test('export and import round-trip private navigation and replace it atomically'
   const restore = body => api(`${v1}/import`, { method: 'POST', body, authenticated: true });
   const navigation = async () => (await api(`${v1}/navigation`, { authenticated: true })).data;
   const before = await navigation();
-  expectError(await restore({ ...backup, sites: [{ ...backup.sites[0], groupId: 999 }], favorites: [] }), 400, 'INVALID_INPUT');
-  expectError(await restore({ ...backup, favorites: [999] }), 400, 'INVALID_INPUT');
-  expectError(await restore({ ...backup, groups: [...backup.groups, backup.groups[0]] }), 400, 'INVALID_INPUT');
+  expectError(await restore({ ...backup, sites: [{ ...backup.sites[0], groupId: 999 }], favorites: [] }), 400, 'BACKUP_GROUP_MISSING');
+  expectError(await restore({ ...backup, favorites: [999] }), 400, 'BACKUP_SITE_MISSING');
+  expectError(await restore({ ...backup, groups: [...backup.groups, backup.groups[0]] }), 400, 'BACKUP_FORMAT_INVALID');
   assert.deepEqual(await navigation(), before);
   database.exec(`CREATE TRIGGER reject_restore BEFORE INSERT ON sites WHEN NEW.name = 'Reject'
     BEGIN SELECT RAISE(ABORT, 'Test rollback'); END;`);
@@ -532,7 +550,9 @@ test('large navigation backups round-trip only through the owner import endpoint
     method: 'POST', headers: { ...headers, ...overrides }, ...options,
   });
   assert.equal((await send({ body })).status, 200);
-  assert.equal((await send({ chunks: [body, ' '] })).status, 413);
+  const oversized = await send({ chunks: [body, ' '] });
+  assert.equal(oversized.status, 413);
+  assert.equal((await oversized.json()).error.code, 'BACKUP_TOO_LARGE');
   // Invalid JSON must never be read before admission checks.
   assert.equal((await send({ body: '{' }, { Cookie: '' })).status, 401);
   assert.equal((await send({ body: '{' }, { Origin: 'https://elsewhere.example' })).status, 403);

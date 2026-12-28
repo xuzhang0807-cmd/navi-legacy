@@ -144,7 +144,8 @@ html:has(.site-shell.has-bg) { background: #090d16; }
 .site-shell.has-bg .profile-trigger-gear { color: rgb(241 245 255 / .86); }
 .site-shell.has-bg .account-avatar { background: rgb(125 211 252 / .24); color: #ffffff; }
 .site-header-inner { display: flex; align-items: stretch; gap: 24px; height: var(--header-height); }
-.site-brand { display: flex; align-items: center; gap: 8px; font: 700 19px/1 var(--font-serif); text-decoration: none; white-space: nowrap; }
+.site-brand { display: flex; align-items: center; gap: 8px; min-width: 0; font: 700 19px/1 var(--font-serif); text-decoration: none; white-space: nowrap; }
+.site-brand-name { overflow: hidden; text-overflow: ellipsis; }
 .site-brand-icon {
   flex: none; width: 22px; height: 22px; border-radius: 6px; object-fit: contain;
 }
@@ -215,8 +216,10 @@ html:has(.site-shell.has-bg) { background: #090d16; }
     position: absolute; width: 1px; height: 1px;
     overflow: hidden; clip-path: inset(50%); white-space: nowrap;
   }
+  .site-actions { gap: 6px; }
   .site-actions .btn { width: 36px; padding: 0; }
-  .site-actions .guest-login { width: auto; padding-inline: 9px; }
+  .site-actions .btn.guest-login { width: auto; max-width: 148px; padding-inline: 9px; overflow: hidden; }
+  .site-actions .btn.guest-login span { overflow: hidden; text-overflow: ellipsis; }
   .profile-trigger.is-signed-in { width: 36px; padding: 0; }
   .profile-trigger-gear { display: none; }
 }
@@ -225,11 +228,11 @@ html:has(.site-shell.has-bg) { background: #090d16; }
   .site-shell { --header-offset: calc(96px + 1px + env(safe-area-inset-top, 0px)); }
   .site-header-inner {
     display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "brand actions" "nav nav";
-    height: auto; gap: 0 12px;
+    height: auto; gap: 0 10px;
   }
   .site-brand { grid-area: brand; height: 54px; }
   .site-actions { grid-area: actions; }
-  .site-nav { grid-area: nav; justify-content: space-between; gap: 8px; height: 42px; border-top: 1px solid var(--border); }
+  .site-nav { grid-area: nav; justify-content: space-between; gap: 6px; height: 42px; min-width: 0; border-top: 1px solid var(--border); }
   .site-shell.has-bg .site-nav { border-top-color: rgb(255 255 255 / .18); }
 }
 

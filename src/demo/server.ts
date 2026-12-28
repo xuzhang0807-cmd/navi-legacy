@@ -29,7 +29,7 @@ function sessionBody(): Session {
 }
 
 function requireAdmin() {
-  if (!state.session) throw new ApiError(401, "UNAUTHORIZED", "请先登录。");
+  if (!state.session) throw new ApiError(401, "UNAUTHENTICATED", "请先登录。");
   if (state.session.role !== "admin") throw new ApiError(403, "FORBIDDEN", "需要管理权限才能执行此操作。");
 }
 
@@ -51,7 +51,7 @@ function navigation(): NavigationData {
 
 function findGroup(id: number): NavGroup {
   const group = state.groups.find((item) => item.id === id);
-  if (!group) throw new ApiError(404, "NOT_FOUND", "分类不存在。");
+  if (!group) throw new ApiError(404, "GROUP_NOT_FOUND", "分类不存在。");
   return group;
 }
 
@@ -60,7 +60,7 @@ function findSite(id: number): { group: NavGroup; site: NavSite } {
     const site = group.sites.find((item) => item.id === id);
     if (site) return { group, site };
   }
-  throw new ApiError(404, "NOT_FOUND", "站点不存在。");
+  throw new ApiError(404, "SITE_NOT_FOUND", "站点不存在。");
 }
 
 const wait = () => new Promise((resolve) => setTimeout(resolve, 160));

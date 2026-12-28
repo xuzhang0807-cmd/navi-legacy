@@ -9,12 +9,14 @@ import { exportNavigation, importNavigation, notifyNavigationChanged } from "@/f
 import { EngineLogo } from "@/features/search/EngineLogo";
 import { SEARCH_ENGINES } from "@/features/search/engines";
 import { useSearchEngine } from "@/features/search/useSearchEngine";
-import { errorMessage, isUnauthorized } from "@/shared/api/http";
+import { isUnauthorized, localizeError } from "@/shared/api/http";
 import {
   BACKGROUND_PRESETS, backgroundPresetBySrc, resolveActiveBackground, useBackgroundPreference,
+  type BackgroundPresetId,
 } from "@/shared/config/backgrounds";
 import { DEFAULT_FAVICON_URL, DEFAULT_SITE_CONFIG, SITE_CONFIG_LIMITS, type SiteConfig, type SiteConfigPatch } from "@/shared/config/site";
 import { useSiteConfig } from "@/shared/config/SiteConfigProvider";
+import { useI18n, type Locale, type MessageKey, type Translator } from "@/shared/i18n";
 import { isImageIcon, normalizeIconInput, normalizeWebsiteUrl } from "@/shared/lib/site-icons";
 import { useTheme, type ThemePreference } from "@/shared/theme/ThemeProvider";
 import { Overlay } from "@/shared/ui/Overlay";
@@ -22,7 +24,10 @@ import { useToast } from "@/shared/ui/Toast";
 import { loginReturnTo } from "@/features/auth/urls";
 import { SessionCheck } from "@/features/auth/SessionCheck";
 import { changedFields } from "@/shared/config/changed-fields";
-import { BACKUP_IMPORT_BYTES, BACKUP_TOO_LARGE, createBackupSelection, type PendingImport } from "./backup-selection";
+import {
+  BACKUP_IMPORT_BYTES, createBackupSelection,
+  type BackupSelectionErrorCode, type PendingImport,
+} from "./backup-selection";
 import "./profile-settings.css";
 
 type SettingsTab = "preferences" | "site" | "backup";
@@ -43,18 +48,42 @@ type SiteDraft = {
   backgroundOpacity: number;
 };
 
+type SettingsError =
+  | { kind: "key"; key: MessageKey }
+  | { kind: "max"; key: "settings.errSiteNameTooLong" | "settings.errSiteTitleTooLong" | "settings.errSiteDescTooLong"; max: number }
+  | { kind: "reason"; reason: unknown; fallback: MessageKey };
+
 const ICON_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/x-icon", "image/vnd.microsoft.icon"];
 const ICON_MAX_BYTES = 256 * 1024;
 
-const THEME_OPTIONS: ReadonlyArray<{ value: ThemePreference; label: string; hint: string; icon: typeof Monitor }> = [
-  { value: "system", label: "跟随系统", hint: "随设备或站点默认", icon: Monitor },
-  { value: "light", label: "浅色模式", hint: "明亮纸感界面", icon: Sun },
-  { value: "dark", label: "深色模式", hint: "低眩光夜间护眼", icon: Moon },
+const THEME_OPTIONS: ReadonlyArray<{
+  value: ThemePreference;
+  labelKey: "settings.themeSystemLabel" | "settings.themeLightLabel" | "settings.themeDarkLabel";
+  hintKey: "settings.themeSystemHint" | "settings.themeLightHint" | "settings.themeDarkHint";
+  icon: typeof Monitor;
+}> = [
+  { value: "system", labelKey: "settings.themeSystemLabel", hintKey: "settings.themeSystemHint", icon: Monitor },
+  { value: "light", labelKey: "settings.themeLightLabel", hintKey: "settings.themeLightHint", icon: Sun },
+  { value: "dark", labelKey: "settings.themeDarkLabel", hintKey: "settings.themeDarkHint", icon: Moon },
 ];
 
-export function userInitials(name: string): string {
+const BACKUP_ERROR_KEYS: Record<BackupSelectionErrorCode, MessageKey> = {
+  "too-large": "backup.errTooLarge",
+  "invalid-format": "backup.errInvalidFormat",
+  "parse-failed": "backup.errParseFailed",
+};
+
+function presetLabel(t: Translator, id: BackgroundPresetId): string {
+  return t(`settings.bgPreset.${id}.label`);
+}
+
+function presetCaption(t: Translator, id: BackgroundPresetId): string {
+  return t(`settings.bgPreset.${id}.caption`);
+}
+
+export function userInitials(name: string, fallback = "用"): string {
   const letters = [...name.trim()];
-  if (!letters.length) return "用";
+  if (!letters.length) return fallback;
   return /^[a-z]/i.test(letters[0]) ? letters.slice(0, 2).join("").toUpperCase() : letters[0];
 }
 
@@ -71,18 +100,26 @@ function toDraft(config: SiteConfig): SiteDraft {
   };
 }
 
+class ImageReadError extends Error {
+  readonly code: "ICON_FORMAT_INVALID" | "IMAGE_READ_FAILED";
+  constructor(code: "ICON_FORMAT_INVALID" | "IMAGE_READ_FAILED") {
+    super(code);
+    this.code = code;
+  }
+}
+
 function readImageDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     if (!ICON_TYPES.includes(file.type) || file.size > ICON_MAX_BYTES) {
-      reject(new Error("请选择 PNG、JPEG、GIF、WebP、AVIF 或 ICO 图片，最大 256 KB。"));
+      reject(new ImageReadError("ICON_FORMAT_INVALID"));
       return;
     }
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === "string") resolve(reader.result);
-      else reject(new Error("图片读取失败，请重试。"));
+      else reject(new ImageReadError("IMAGE_READ_FAILED"));
     };
-    reader.onerror = () => reject(new Error("图片读取失败，请重试。"));
+    reader.onerror = () => reject(new ImageReadError("IMAGE_READ_FAILED"));
     reader.readAsDataURL(file);
   });
 }
@@ -98,8 +135,16 @@ function sameDraft(a: SiteDraft, b: SiteDraft): boolean {
     && Math.round(a.backgroundOpacity * 100) === Math.round(b.backgroundOpacity * 100);
 }
 
+function renderSettingsError(error: SettingsError | null, locale: Locale, t: Translator): string {
+  if (!error) return "";
+  if (error.kind === "key") return t(error.key as never);
+  if (error.kind === "max") return t(error.key, error.max);
+  return localizeError(locale, error.reason, error.fallback);
+}
+
 /** 个人与站点配置弹窗：身份登录/切换、本机外观偏好、站点品牌与图标、数据备份。 */
 export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: Props) {
+  const { locale, t } = useI18n();
   const toast = useToast();
   const {
     session, status, refresh, isAuthenticated, isOwner, canEnableEdit, previewAsGuest,
@@ -119,19 +164,19 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
   const [authBusy, setAuthBusy] = useState(false);
   const [saveBusy, setSaveBusy] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [errorState, setErrorState] = useState<SettingsError | null>(null);
   const [logoutFailed, setLogoutFailed] = useState(false);
-  const [exportNotice, setExportNotice] = useState("");
+  const [exportNoticeKey, setExportNoticeKey] = useState<null | "backup.exportedReady" | "backup.exportedTooLarge">(null);
   const [pendingImport, setPendingImport] = useState<PendingImport | null>(null);
-  const selectBackup = useMemo(() => createBackupSelection((pending, message) => {
+  const selectBackup = useMemo(() => createBackupSelection((pending, _message, errorCode) => {
     setPendingImport(pending);
-    setError(message);
+    setErrorState(errorCode ? { kind: "key", key: BACKUP_ERROR_KEYS[errorCode] } : null);
   }), []);
 
   useEffect(() => {
     if (!isOwner) {
       void selectBackup();
-      setExportNotice("");
+      setExportNoticeKey(null);
     }
   }, [isOwner, selectBackup]);
 
@@ -158,13 +203,13 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
 
   const returnTo = loginReturnTo(new URL(window.location.href));
   const startHref = blogStartUrl(returnTo);
-  const accountName = session?.user?.name || (isOwner ? "站长" : "成员");
-  const roleLabel = isOwner ? "站长" : "成员";
-  const loginMethodLabel = session?.user?.method === "blog" ? "通过 Xublog 账号登录" : "通过站长密码登录";
+  const accountName = session?.user?.name || (isOwner ? t("role.owner") : t("role.member"));
+  const roleLabel = isOwner ? t("role.owner") : t("role.member");
+  const loginMethodLabel = session?.user?.method === "blog" ? t("settings.loginMethodBlog") : t("settings.loginMethodPassword");
 
   const updateField = <K extends keyof SiteDraft>(key: K, value: SiteDraft[K]) => {
     setDraft((current) => ({ ...current, [key]: value }));
-    setError("");
+    setErrorState(null);
   };
 
   let previewIcon: string | null = null;
@@ -176,19 +221,19 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
   const previewIsImage = previewIcon ? isImageIcon(previewIcon) : false;
 
   async function handleBlogLogin() {
-    setError("");
+    setErrorState(null);
     setAuthBusy(true);
     try {
       await startBlogAuth();
     } catch (reason) {
-      setError(errorMessage(reason, "登录失败，请重试。"));
+      setErrorState({ kind: "reason", reason, fallback: "auth.loginFailedFallback" });
     } finally {
       setAuthBusy(false);
     }
   }
 
   async function handleEnableEdit() {
-    setError("");
+    setErrorState(null);
     setAuthBusy(true);
     try {
       await enableEdit();
@@ -215,7 +260,11 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
       const dataUrl = await readImageDataUrl(file);
       updateField("siteIcon", dataUrl);
     } catch (reason) {
-      setError(errorMessage(reason));
+      if (reason instanceof ImageReadError && reason.code === "IMAGE_READ_FAILED") {
+        setErrorState({ kind: "key", key: "settings.errImageReadFailed" });
+      } else {
+        setErrorState({ kind: "key", key: "settings.errImageUploadType" });
+      }
     }
   }
 
@@ -227,33 +276,37 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
       const dataUrl = await readImageDataUrl(file);
       updateField("backgroundImage", dataUrl);
     } catch (reason) {
-      setError(errorMessage(reason));
+      if (reason instanceof ImageReadError && reason.code === "IMAGE_READ_FAILED") {
+        setErrorState({ kind: "key", key: "settings.errImageReadFailed" });
+      } else {
+        setErrorState({ kind: "key", key: "settings.errImageUploadType" });
+      }
     }
   }
 
   function validateSiteDraft(): SiteConfigPatch | null {
     const siteName = draft.siteName.trim();
-    if (!siteName) { setError("请填写站点名称。"); return null; }
+    if (!siteName) { setErrorState({ kind: "key", key: "settings.errSiteNameRequired" }); return null; }
     if ([...siteName].length > SITE_CONFIG_LIMITS.siteName) {
-      setError(`站点名称请控制在 ${SITE_CONFIG_LIMITS.siteName} 个字符以内。`);
+      setErrorState({ kind: "max", key: "settings.errSiteNameTooLong", max: SITE_CONFIG_LIMITS.siteName });
       return null;
     }
     const siteTitle = draft.siteTitle.trim();
-    if (!siteTitle) { setError("请填写导航页标题。"); return null; }
+    if (!siteTitle) { setErrorState({ kind: "key", key: "settings.errSiteTitleRequired" }); return null; }
     if ([...siteTitle].length > SITE_CONFIG_LIMITS.siteTitle) {
-      setError(`导航页标题请控制在 ${SITE_CONFIG_LIMITS.siteTitle} 个字符以内。`);
+      setErrorState({ kind: "max", key: "settings.errSiteTitleTooLong", max: SITE_CONFIG_LIMITS.siteTitle });
       return null;
     }
     const siteDescription = draft.siteDescription.trim();
     if ([...siteDescription].length > SITE_CONFIG_LIMITS.siteDescription) {
-      setError(`站点简介请控制在 ${SITE_CONFIG_LIMITS.siteDescription} 个字符以内。`);
+      setErrorState({ kind: "max", key: "settings.errSiteDescTooLong", max: SITE_CONFIG_LIMITS.siteDescription });
       return null;
     }
     let siteIcon: string | null = null;
     try {
       siteIcon = normalizeIconInput(draft.siteIcon) || null;
     } catch (reason) {
-      setError(errorMessage(reason));
+      setErrorState({ kind: "reason", reason, fallback: "apiError.ICON_FORMAT_INVALID" });
       return null;
     }
     let blogUrl: string | null = null;
@@ -261,7 +314,7 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
       try {
         blogUrl = normalizeWebsiteUrl(draft.blogUrl);
       } catch (reason) {
-        setError(errorMessage(reason));
+        setErrorState({ kind: "reason", reason, fallback: "apiError.URL_INVALID" });
         return null;
       }
     }
@@ -270,12 +323,16 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
       try {
         const normalized = normalizeIconInput(draft.backgroundImage);
         if (!normalized || !isImageIcon(normalized)) {
-          setError("背景图片请填写 http(s):// 图片地址、站内路径或上传图片。");
+          setErrorState({ kind: "key", key: "settings.errSiteBgFormat" });
           return null;
         }
         backgroundImage = normalized;
       } catch (reason) {
-        setError(errorMessage(reason).replace(/^图标/, "背景图片"));
+        const code = reason && typeof reason === "object" && "code" in reason ? (reason as { code?: unknown }).code : null;
+        setErrorState({
+          kind: "key",
+          key: code === "ICON_TOO_LARGE" ? "apiError.BACKGROUND_IMAGE_TOO_LARGE" : "apiError.BACKGROUND_IMAGE_INVALID",
+        });
         return null;
       }
     }
@@ -296,18 +353,18 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
     const patch = validateSiteDraft();
     if (!patch) return;
     setSaveBusy(true);
-    setError("");
+    setErrorState(null);
     try {
       const edits = changedFields(draft, savedDraft);
       await saveSiteConfig(Object.fromEntries(Object.entries(patch).filter(([key]) => Object.hasOwn(edits, key))));
-      toast("站点配置已保存");
+      toast(t("settings.toastSiteSaved"));
     } catch (reason) {
       if (isUnauthorized(reason)) {
         handleUnauthorized();
         onClose();
         return;
       }
-      setError(errorMessage(reason, "保存站点配置失败，请重试。"));
+      setErrorState({ kind: "reason", reason, fallback: "settings.errSiteSaveFailed" });
     } finally {
       setSaveBusy(false);
     }
@@ -315,12 +372,12 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
 
   function resetSiteDraftToDefault() {
     setDraft(toDraft(DEFAULT_SITE_CONFIG));
-    setError("");
+    setErrorState(null);
   }
 
   async function handleExportBackup() {
     setBackupBusy(true);
-    setError("");
+    setErrorState(null);
     try {
       const data = await exportNavigation();
       const blob = new Blob([JSON.stringify(data)], { type: "application/json;charset=utf-8" });
@@ -332,10 +389,10 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
       anchor.click();
       anchor.remove();
       URL.revokeObjectURL(url);
-      setExportNotice(blob.size > BACKUP_IMPORT_BYTES ? `已导出完整备份。${BACKUP_TOO_LARGE}` : "已导出完整备份，可在网页恢复。");
+      setExportNoticeKey(blob.size > BACKUP_IMPORT_BYTES ? "backup.exportedTooLarge" : "backup.exportedReady");
     } catch (reason) {
       if (isUnauthorized(reason)) { handleUnauthorized(); onClose(); return; }
-      setError(errorMessage(reason, "导出备份失败，请重试。"));
+      setErrorState({ kind: "reason", reason, fallback: "backup.exportFailed" });
     } finally {
       setBackupBusy(false);
     }
@@ -350,39 +407,48 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
   async function confirmImportBackup() {
     if (!pendingImport) return;
     setBackupBusy(true);
-    setError("");
+    setErrorState(null);
     try {
       const result = await importNavigation(pendingImport.payload);
       setPendingImport(null);
       notifyNavigationChanged();
-      toast(`已导入 ${result.groups} 个分类、${result.sites} 个站点`);
+      toast(t("backup.importSuccess", result.groups, result.sites));
     } catch (reason) {
       if (isUnauthorized(reason)) { handleUnauthorized(); onClose(); return; }
-      setError(errorMessage(reason, "导入备份失败，请检查文件格式。"));
+      setErrorState({ kind: "reason", reason, fallback: "backup.importFailed" });
     } finally {
       setBackupBusy(false);
     }
   }
 
+  const errorText = renderSettingsError(errorState, locale, t);
+  const siteBgSummary = siteBgPreset
+    ? presetLabel(t, siteBgPreset.id)
+    : siteConfig.backgroundImage ? t("settings.bgCustomImage") : t("settings.bgAmbientOnly");
+
   const footer = (requestClose: () => void) => tab === "site" && isOwner && loaded ? (
     <>
       <button className="btn" type="button" disabled={saveBusy} onClick={resetSiteDraftToDefault}>
-        <RotateCcw />恢复默认
+        <RotateCcw aria-hidden="true" />{t("settings.resetDefault")}
       </button>
       <div className="overlay-foot-actions">
-        <button className="btn" type="button" onClick={requestClose}>关闭</button>
+        <button className="btn" type="button" onClick={requestClose}>{t("common.close")}</button>
         <button className="btn-primary" type="submit" form={siteFormId} disabled={!isDirty || saveBusy}>
-          <Save />{saveBusy ? "正在保存…" : "保存配置"}
+          <Save aria-hidden="true" />{saveBusy ? t("common.saving") : t("settings.saveConfig")}
         </button>
       </div>
     </>
   ) : (
     <>
       <span className="settings-foot-hint">
-        {tab === "preferences" ? "主题、场景背景与搜索引擎偏好自动保存在当前浏览器" : tab === "site" ? "站长登录后可修改并持久化站点配置" : "备份涵盖公开与私密分类、站点及备注"}
+        {tab === "preferences"
+          ? t("settings.footHintPreferences")
+          : tab === "site"
+            ? t("settings.footHintSite")
+            : t("settings.footHintBackup")}
       </span>
       <div className="overlay-foot-actions">
-        <button className="btn-primary" type="button" onClick={requestClose}>完成</button>
+        <button className="btn-primary" type="button" onClick={requestClose}>{t("common.done")}</button>
       </div>
     </>
   );
@@ -390,19 +456,19 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
   return (
     <Overlay
       size="lg"
-      title="个人与站点配置"
-      description="管理登录身份、本机外观偏好、站点名称与图标等全局设置"
+      title={t("settings.title")}
+      description={t("settings.description")}
       onClose={onClose}
       footer={footer}
       dirty={isOwner && loaded && isDirty}
       busy={authBusy || saveBusy || backupBusy}
     >
       {/* 顶部账号状态条 */}
-      <section className="settings-account-card" aria-label="账号状态">
+      <section className="settings-account-card" aria-label={t("settings.accountStatusAria")}>
         {isAuthenticated ? (
           <>
             <div className="settings-account-info">
-              <span className="account-avatar is-lg" aria-hidden="true">{userInitials(accountName)}</span>
+              <span className="account-avatar is-lg" aria-hidden="true">{userInitials(accountName, t("role.fallbackInitial"))}</span>
               <div className="settings-account-meta">
                 <div className="settings-account-heading">
                   <strong>{accountName}</strong>
@@ -411,13 +477,16 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
                     {roleLabel}
                   </span>
                 </div>
-                <small>{loginMethodLabel}{canEnableEdit && "。编辑需要管理权限。"}</small>
+                <small>
+                  {loginMethodLabel}
+                  {canEnableEdit ? (locale === "zh" ? `。${t("settings.editNeedsManage")}` : `. ${t("settings.editNeedsManage")}`) : ""}
+                </small>
               </div>
             </div>
             <div className="settings-account-actions">
               {canEnableEdit && (
                 <button className="btn-primary is-compact" type="button" disabled={authBusy} onClick={() => void handleEnableEdit()}>
-                  <Pencil />启用编辑
+                  <Pencil aria-hidden="true" />{t("header.enableEditing")}
                 </button>
               )}
               <button
@@ -426,11 +495,11 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
                 aria-pressed={previewAsGuest}
                 onClick={() => setPreviewAsGuest(!previewAsGuest)}
               >
-                {previewAsGuest ? <EyeOff /> : <Eye />}
-                {previewAsGuest ? "退出预览" : "访客预览"}
+                {previewAsGuest ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
+                {previewAsGuest ? t("settings.exitPreview") : t("settings.guestPreview")}
               </button>
               <button className="btn is-compact" type="button" disabled={authBusy} onClick={() => void handleLogout()}>
-                <LogOut />{logoutFailed ? "重试退出" : "退出"}
+                <LogOut aria-hidden="true" />{logoutFailed ? t("settings.retrySignOut") : t("settings.signOut")}
               </button>
             </div>
           </>
@@ -439,14 +508,14 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
             <div className="settings-account-info">
               <span className="settings-guest-avatar" aria-hidden="true"><User /></span>
               <div className="settings-account-meta">
-                <strong>访客模式</strong>
-                <small>{session?.loginMethods.blog ? "登录可查看私密导航，编辑需要管理权限。博客打不开时可返回继续浏览公开导航。" : "服务器尚未配置 Xublog 登录"}</small>
+                <strong>{t("settings.guestMode")}</strong>
+                <small>{session?.loginMethods.blog ? t("settings.guestBlogHint") : t("settings.guestUnconfiguredHint")}</small>
               </div>
             </div>
             {session?.loginMethods.blog && (
               <div className="settings-account-actions">
                 <button className="btn-primary is-compact" type="button" disabled={authBusy} onClick={() => void handleBlogLogin()}>
-                  <LogIn />{authBusy ? "跳转中…" : "使用 Xublog 登录"}
+                  <LogIn aria-hidden="true" />{authBusy ? t("settings.redirecting") : t("settings.signInWithBlog")}
                 </button>
                 <a
                   className="settings-register-link"
@@ -456,20 +525,20 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
                     if (!authBusy) void handleBlogLogin();
                   }}
                 >
-                  邀请码注册
+                  {t("settings.inviteRegister")}
                 </a>
               </div>
             )}
           </>
         )}
         {logoutFailed && <div role="alert" className="form-error">
-          退出请求失败，请重试。
-          {!isAuthenticated && <button className="btn" disabled={authBusy} onClick={() => void handleLogout()}>重试退出</button>}
+          {t("settings.logoutFailed")}
+          {!isAuthenticated && <button className="btn" disabled={authBusy} onClick={() => void handleLogout()}>{t("settings.retrySignOut")}</button>}
         </div>}
       </section>
 
       {/* 顶部选项切换 */}
-      <div className="settings-tabs" role="tablist" aria-label="配置分类" onKeyDown={(event) => {
+      <div className="settings-tabs" role="tablist" aria-label={t("settings.tabsAria")} onKeyDown={(event) => {
         const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
         const current = tabs.indexOf(event.target as HTMLButtonElement);
         let next;
@@ -493,9 +562,9 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
           tabIndex={tab === "preferences" ? 0 : -1}
           aria-selected={tab === "preferences"}
           className={`settings-tab${tab === "preferences" ? " is-active" : ""}`}
-          onClick={() => { setTab("preferences"); setError(""); }}
+          onClick={() => { setTab("preferences"); setErrorState(null); }}
         >
-          <Palette />外观与偏好
+          <Palette aria-hidden="true" />{t("settings.tabPreferences")}
         </button>
         <button
           type="button"
@@ -505,13 +574,13 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
           tabIndex={tab === "site" ? 0 : -1}
           aria-selected={tab === "site"}
           className={`settings-tab${tab === "site" ? " is-active" : ""}`}
-          onClick={() => { setTab("site"); setError(""); }}
+          onClick={() => { setTab("site"); setErrorState(null); }}
         >
-          <Globe />站点配置
+          <Globe aria-hidden="true" />{t("settings.tabSite")}
           {isDirty && isOwner && (
             <>
               <span className="settings-tab-dot" aria-hidden="true" />
-              <span className="sr-only">（有未保存改动）</span>
+              <span className="sr-only">{t("settings.unsavedSrOnly")}</span>
             </>
           )}
         </button>
@@ -524,414 +593,418 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
             tabIndex={tab === "backup" ? 0 : -1}
             aria-selected={tab === "backup"}
             className={`settings-tab${tab === "backup" ? " is-active" : ""}`}
-            onClick={() => { setTab("backup"); setError(""); }}
+            onClick={() => { setTab("backup"); setErrorState(null); }}
           >
-            <Database />数据备份
+            <Database aria-hidden="true" />{t("settings.tabBackup")}
           </button>
         )}
       </div>
 
       {/* Tab 1: 外观与偏好 */}
       <div role="tabpanel" id={`${siteFormId}-panel-preferences`} aria-labelledby={`${siteFormId}-tab-preferences`} hidden={tab !== "preferences"}>
-      {tab === "preferences" && (
-        <div className="settings-panel">
-          <div className="field">
-            <span className="field-label">
-              界面主题
-              <span className="field-hint">
-                {preference === "system" ? `当前生效：${theme === "dark" ? "深色" : "浅色"}` : "仅在当前浏览器生效"}
-              </span>
-            </span>
-            <div className="settings-theme-grid" role="radiogroup" aria-label="界面主题">
-              {THEME_OPTIONS.map((option) => {
-                const Icon = option.icon;
-                const active = preference === option.value;
-                return (
-                  <label key={option.value} className={`settings-choice-card${active ? " is-active" : ""}`}>
-                    <input type="radio" className="sr-only" name={`${siteFormId}-theme`} checked={active} onChange={() => setPreference(option.value)} />
-                    <Icon aria-hidden="true" />
-                    <strong>{option.label}</strong>
-                    <small>{option.hint}</small>
-                  </label>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="field">
-            <span className="field-label">
-              场景背景
-              <span className="field-hint">
-                {localBgMode === "site"
-                  ? `当前跟随站点默认（${siteBgPreset ? siteBgPreset.label : siteConfig.backgroundImage ? "自定义图片" : "纯色氛围"}）`
-                  : localBgMode === "none" ? "纯色柔光氛围（仅当前浏览器）" : "仅当前浏览器生效，实时切换"}
-              </span>
-            </span>
-            <div className="settings-bg-gallery" role="radiogroup" aria-label="场景背景">
-              {BACKGROUND_PRESETS.map((preset) => {
-                const active = localBgMode === preset.id;
-                return (
-                  <label key={preset.id} className={`settings-bg-card${active ? " is-active" : ""}`}>
-                    <input type="radio" className="sr-only" name={`${siteFormId}-local-background`} checked={active} onChange={() => setLocalBgMode(preset.id)} />
-                    <span className="settings-bg-thumb">
-                      <img src={preset.src} alt="" loading="lazy" />
-                      {active && <span className="settings-bg-check" aria-hidden="true"><Check /></span>}
-                    </span>
-                    <span className="settings-bg-meta">
-                      <strong>{preset.label}</strong>
-                      <small>{preset.caption}</small>
-                    </span>
-                  </label>
-                );
-              })}
-            </div>
-            <div className="settings-bg-quick-modes" role="group" aria-label="其他背景选项">
-              <button
-                type="button"
-                className={`settings-pill-btn${localBgMode === "site" ? " is-active" : ""}`}
-                aria-pressed={localBgMode === "site"}
-                onClick={() => { setLocalBgMode("site"); setLocalBgOpacity(null); }}
-              >
-                <Sparkles aria-hidden="true" />跟随站点默认
-              </button>
-              <button
-                type="button"
-                className={`settings-pill-btn${localBgMode === "none" ? " is-active" : ""}`}
-                aria-pressed={localBgMode === "none"}
-                onClick={() => setLocalBgMode("none")}
-              >
-                <ImageOff aria-hidden="true" />纯色氛围（无图）
-              </button>
-            </div>
-            {activeBg.src && (
-              <div className="settings-opacity-row">
-                <label htmlFor={localBgOpacityId}>背景亮度</label>
-                <input
-                  id={localBgOpacityId}
-                  type="range"
-                  min={20}
-                  max={100}
-                  step={2}
-                  value={Math.round(activeBg.opacity * 100)}
-                  onChange={(event) => setLocalBgOpacity(Number(event.target.value) / 100)}
-                />
-                <span className="count">{Math.round(activeBg.opacity * 100)}%</span>
-              </div>
-            )}
-          </div>
-
-          <div className="field">
-            <span className="field-label">
-              默认搜索引擎
-              <span className="field-hint">首页搜索框同步生效</span>
-            </span>
-            <div className="settings-segmented" role="radiogroup" aria-label="默认搜索引擎">
-              {SEARCH_ENGINES.map((engine) => (
-                <label key={engine.id}>
-                    <input type="radio" className="sr-only" name={`${siteFormId}-search`} checked={engineId === engine.id} onChange={() => setEngineId(engine.id)} />
-                  <EngineLogo id={engine.id} className="settings-engine-logo" />
-                  <span>{engine.name}</span>
-                </label>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-      </div>
-
-      {/* Tab 2: 站点配置 */}
-      <div role="tabpanel" id={`${siteFormId}-panel-site`} aria-labelledby={`${siteFormId}-tab-site`} hidden={tab !== "site"}>
-      {tab === "site" && (
-        !loaded ? <div role="status">
-          {loadFailed ? <>站点配置读取失败。 <button type="button" className="btn" onClick={() => void refreshSiteConfig()}>重新读取</button></> : "正在读取站点配置…"}
-        </div> : <form
-          id={siteFormId}
-          className="settings-panel"
-          noValidate
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (isOwner) void saveSite();
-          }}
-        >
-          {!isOwner && (
-            <div className="settings-notice">
-              <span>
-                {!isAuthenticated
-                  ? "登录站长账号后即可修改站点名称、图标、简介和背景等全站配置。"
-                  : canEnableEdit
-                    ? "当前为只读成员会话，启用编辑权限后即可修改站点配置。"
-                    : "仅拥有管理权限的站长可修改全站配置，以下为当前只读预览。"}
-              </span>
-              {!isAuthenticated && session?.loginMethods.blog && (
-                <button className="btn is-compact" type="button" disabled={authBusy} onClick={() => void handleBlogLogin()}>
-                  <LogIn />去登录
-                </button>
-              )}
-              {canEnableEdit && (
-                <button className="btn is-compact" type="button" disabled={authBusy} onClick={() => void handleEnableEdit()}>
-                  <Pencil />启用编辑
-                </button>
-              )}
-            </div>
-          )}
-
-          <div className="settings-grid-2">
-            <label className="field">
-              <span className="field-label">站点名称<span className="field-required" aria-hidden="true">*</span></span>
-              <input
-                className="input"
-                required
-                disabled={!isOwner || saveBusy}
-                maxLength={SITE_CONFIG_LIMITS.siteName}
-                value={draft.siteName}
-                placeholder="例如：KazeRush"
-                onChange={(event) => updateField("siteName", event.target.value)}
-              />
-            </label>
-            <label className="field">
-              <span className="field-label">导航页标题<span className="field-required" aria-hidden="true">*</span></span>
-              <input
-                className="input"
-                required
-                disabled={!isOwner || saveBusy}
-                maxLength={SITE_CONFIG_LIMITS.siteTitle}
-                value={draft.siteTitle}
-                placeholder="例如：导航"
-                onChange={(event) => updateField("siteTitle", event.target.value)}
-              />
-            </label>
-          </div>
-
-          <div className="field">
-            <label className="field-label" htmlFor={iconInputId}>
-              站点图标
-              <span className="field-hint">支持图片地址、上传（≤256 KB）或短文字，留空回退默认图标</span>
-            </label>
-            <div className="settings-icon-row">
-              <span className="settings-icon-preview" title="站点图标预览">
-                {previewIcon && !previewIsImage ? (
-                  <span className="settings-icon-text">{previewIcon}</span>
-                ) : (
-                  <img
-                    src={previewIcon && previewIsImage && !iconBroken ? previewIcon : DEFAULT_FAVICON_URL}
-                    alt=""
-                    referrerPolicy="no-referrer"
-                    onError={() => setIconBroken(true)}
-                  />
-                )}
-              </span>
-              <div className="settings-icon-input">
-                <input
-                  id={iconInputId}
-                  className="input"
-                  disabled={!isOwner || saveBusy}
-                  value={draft.siteIcon}
-                  autoComplete="off"
-                  placeholder="https://…/icon.png 或点击右侧上传"
-                  onChange={(event) => updateField("siteIcon", event.target.value)}
-                />
-                {isOwner && (
-                  <>
-                    <label className="settings-input-btn settings-upload-btn" title="上传站点图标（最大 256 KB）">
-                      <ImageUp />
-                      <input type="file" accept={ICON_TYPES.join(",")} disabled={saveBusy} aria-label="上传站点图标" onChange={(event) => void handleIconUpload(event)} />
-                    </label>
-                    {draft.siteIcon && (
-                      <button
-                        className="settings-input-btn settings-clear-btn"
-                        type="button"
-                        disabled={saveBusy}
-                        aria-label="恢复默认站点图标"
-                        title="恢复默认图标"
-                        onClick={() => updateField("siteIcon", "")}
-                      >
-                        <RotateCcw />
-                      </button>
-                    )}
-                  </>
-                )}
-              </div>
-            </div>
-          </div>
-
-          <label className="field">
-            <span className="field-label">
-              站点简介
-              <span className="field-hint">用于页面摘要（meta description）与分享展示</span>
-            </span>
-            <textarea
-              className="textarea"
-              rows={2}
-              disabled={!isOwner || saveBusy}
-              maxLength={SITE_CONFIG_LIMITS.siteDescription}
-              value={draft.siteDescription}
-              placeholder="常用工具、自建服务和社区入口。"
-              onChange={(event) => updateField("siteDescription", event.target.value)}
-            />
-          </label>
-
-          <div className="settings-grid-2">
-            <label className="field">
+        {tab === "preferences" && (
+          <div className="settings-panel">
+            <div className="field">
               <span className="field-label">
-                关联博客地址
-                <span className="field-hint">留空隐藏页头外链</span>
+                {t("settings.themeLabel")}
+                <span className="field-hint">
+                  {preference === "system"
+                    ? t("settings.themeActive", theme === "dark" ? t("settings.themeDarkShort") : t("settings.themeLightShort"))
+                    : t("settings.themeLocalOnly")}
+                </span>
               </span>
-              <input
-                className="input"
-                type="url"
-                inputMode="url"
-                disabled={!isOwner || saveBusy}
-                value={draft.blogUrl}
-                placeholder="https://zxublog.com"
-                onChange={(event) => updateField("blogUrl", event.target.value)}
-              />
-            </label>
+              <div className="settings-theme-grid" role="radiogroup" aria-label={t("settings.themeLabel")}>
+                {THEME_OPTIONS.map((option) => {
+                  const Icon = option.icon;
+                  const active = preference === option.value;
+                  return (
+                    <label key={option.value} className={`settings-choice-card${active ? " is-active" : ""}`}>
+                      <input type="radio" className="sr-only" name={`${siteFormId}-theme`} checked={active} onChange={() => setPreference(option.value)} />
+                      <Icon aria-hidden="true" />
+                      <strong>{t(option.labelKey)}</strong>
+                      <small>{t(option.hintKey)}</small>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
 
             <div className="field">
               <span className="field-label">
-                全站默认主题
-                <span className="field-hint">新访客默认使用</span>
+                {t("settings.bgLabel")}
+                <span className="field-hint">
+                  {localBgMode === "site"
+                    ? t("settings.bgFollowSiteHint", siteBgSummary)
+                    : localBgMode === "none" ? t("settings.bgAmbientLocalHint") : t("settings.bgLocalHint")}
+                </span>
               </span>
-              <div className="settings-segmented is-compact" role="radiogroup" aria-label="全站默认主题">
-                {(["system", "light", "dark"] as const).map((mode) => (
-                  <label key={mode}>
-                    <input type="radio" className="sr-only" name={`${siteFormId}-default-theme`} checked={draft.defaultTheme === mode} disabled={!isOwner || saveBusy} onChange={() => updateField("defaultTheme", mode)} />
-                    {mode === "system" ? "系统" : mode === "light" ? "浅色" : "深色"}
+              <div className="settings-bg-gallery" role="radiogroup" aria-label={t("settings.bgLabel")}>
+                {BACKGROUND_PRESETS.map((preset) => {
+                  const active = localBgMode === preset.id;
+                  return (
+                    <label key={preset.id} className={`settings-bg-card${active ? " is-active" : ""}`}>
+                      <input type="radio" className="sr-only" name={`${siteFormId}-local-background`} checked={active} onChange={() => setLocalBgMode(preset.id)} />
+                      <span className="settings-bg-thumb">
+                        <img src={preset.src} alt="" loading="lazy" />
+                        {active && <span className="settings-bg-check" aria-hidden="true"><Check /></span>}
+                      </span>
+                      <span className="settings-bg-meta">
+                        <strong>{presetLabel(t, preset.id)}</strong>
+                        <small>{presetCaption(t, preset.id)}</small>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+              <div className="settings-bg-quick-modes" role="group" aria-label={t("settings.bgOtherOptionsAria")}>
+                <button
+                  type="button"
+                  className={`settings-pill-btn${localBgMode === "site" ? " is-active" : ""}`}
+                  aria-pressed={localBgMode === "site"}
+                  onClick={() => { setLocalBgMode("site"); setLocalBgOpacity(null); }}
+                >
+                  <Sparkles aria-hidden="true" />{t("settings.bgFollowSite")}
+                </button>
+                <button
+                  type="button"
+                  className={`settings-pill-btn${localBgMode === "none" ? " is-active" : ""}`}
+                  aria-pressed={localBgMode === "none"}
+                  onClick={() => setLocalBgMode("none")}
+                >
+                  <ImageOff aria-hidden="true" />{t("settings.bgNoneOption")}
+                </button>
+              </div>
+              {activeBg.src && (
+                <div className="settings-opacity-row">
+                  <label htmlFor={localBgOpacityId}>{t("settings.bgBrightness")}</label>
+                  <input
+                    id={localBgOpacityId}
+                    type="range"
+                    min={20}
+                    max={100}
+                    step={2}
+                    value={Math.round(activeBg.opacity * 100)}
+                    onChange={(event) => setLocalBgOpacity(Number(event.target.value) / 100)}
+                  />
+                  <span className="count">{Math.round(activeBg.opacity * 100)}%</span>
+                </div>
+              )}
+            </div>
+
+            <div className="field">
+              <span className="field-label">
+                {t("settings.searchEngineLabel")}
+                <span className="field-hint">{t("settings.searchEngineHint")}</span>
+              </span>
+              <div className="settings-segmented" role="radiogroup" aria-label={t("settings.searchEngineLabel")}>
+                {SEARCH_ENGINES.map((engine) => (
+                  <label key={engine.id}>
+                    <input type="radio" className="sr-only" name={`${siteFormId}-search`} checked={engineId === engine.id} onChange={() => setEngineId(engine.id)} />
+                    <EngineLogo id={engine.id} className="settings-engine-logo" />
+                    <span>{engine.name}</span>
                   </label>
                 ))}
               </div>
             </div>
           </div>
+        )}
+      </div>
 
-          <div className="field">
-            <label className="field-label" htmlFor={bgInputId}>
-              默认背景图片
-              <span className="field-hint">可选内置场景、图片地址或上传（≤256 KB）</span>
-            </label>
-            <div className="settings-bg-presets-inline" role="group" aria-label="内置站点背景预设">
-              <button
-                type="button"
-                disabled={!isOwner || saveBusy}
-                className={`settings-pill-btn${!draft.backgroundImage.trim() ? " is-active" : ""}`}
-                onClick={() => updateField("backgroundImage", "")}
-              >
-                无图
-              </button>
-              {BACKGROUND_PRESETS.map((preset) => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  disabled={!isOwner || saveBusy}
-                  className={`settings-pill-btn${draft.backgroundImage.trim() === preset.src ? " is-active" : ""}`}
-                  onClick={() => {
-                    updateField("backgroundImage", preset.src);
-                    if (draft.backgroundOpacity < 0.35) updateField("backgroundOpacity", preset.recommendedOpacity);
-                  }}
-                >
-                  {preset.label}
-                </button>
-              ))}
-            </div>
-            <div className="settings-icon-input">
-              <input
-                id={bgInputId}
-                className="input"
-                disabled={!isOwner || saveBusy}
-                value={draft.backgroundImage}
-                autoComplete="off"
-                placeholder="https://…/wallpaper.jpg（留空关闭）"
-                onChange={(event) => updateField("backgroundImage", event.target.value)}
-              />
-              {isOwner && (
-                <>
-                  <label className="settings-input-btn settings-upload-btn" title="上传背景图片（最大 256 KB）">
-                    <ImageUp />
-                    <input type="file" accept={ICON_TYPES.join(",")} disabled={saveBusy} aria-label="上传背景图片" onChange={(event) => void handleBackgroundUpload(event)} />
-                  </label>
-                  {draft.backgroundImage && (
-                    <button
-                      className="settings-input-btn settings-clear-btn"
-                      type="button"
-                      disabled={saveBusy}
-                      aria-label="清除背景图片"
-                      title="清除背景图片"
-                      onClick={() => updateField("backgroundImage", "")}
-                    >
-                      <Trash2 />
-                    </button>
-                  )}
-                </>
-              )}
-            </div>
-            {draft.backgroundImage.trim() && (
-              <div className="settings-opacity-row">
-                <label htmlFor={opacityInputId}>默认背景亮度</label>
-                <input
-                  id={opacityInputId}
-                  type="range"
-                  min={20}
-                  max={100}
-                  step={2}
-                  disabled={!isOwner || saveBusy}
-                  value={Math.round(draft.backgroundOpacity * 100)}
-                  onChange={(event) => updateField("backgroundOpacity", Number(event.target.value) / 100)}
-                />
-                <span className="count">{Math.round(draft.backgroundOpacity * 100)}%</span>
+      {/* Tab 2: 站点配置 */}
+      <div role="tabpanel" id={`${siteFormId}-panel-site`} aria-labelledby={`${siteFormId}-tab-site`} hidden={tab !== "site"}>
+        {tab === "site" && (
+          !loaded ? <div role="status">
+            {loadFailed
+              ? <>{t("settings.siteLoadFailed")} <button type="button" className="btn" onClick={() => void refreshSiteConfig()}>{t("settings.siteReload")}</button></>
+              : t("settings.siteLoading")}
+          </div> : <form
+            id={siteFormId}
+            className="settings-panel"
+            noValidate
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (isOwner) void saveSite();
+            }}
+          >
+            {!isOwner && (
+              <div className="settings-notice">
+                <span>
+                  {!isAuthenticated
+                    ? t("settings.siteNoticeGuest")
+                    : canEnableEdit
+                      ? t("settings.siteNoticeViewerUpgrade")
+                      : t("settings.siteNoticeReadOnly")}
+                </span>
+                {!isAuthenticated && session?.loginMethods.blog && (
+                  <button className="btn is-compact" type="button" disabled={authBusy} onClick={() => void handleBlogLogin()}>
+                    <LogIn aria-hidden="true" />{t("settings.goSignIn")}
+                  </button>
+                )}
+                {canEnableEdit && (
+                  <button className="btn is-compact" type="button" disabled={authBusy} onClick={() => void handleEnableEdit()}>
+                    <Pencil aria-hidden="true" />{t("header.enableEditing")}
+                  </button>
+                )}
               </div>
             )}
-          </div>
-        </form>
-      )}
+
+            <div className="settings-grid-2">
+              <label className="field">
+                <span className="field-label">{t("settings.siteNameLabel")}<span className="field-required" aria-hidden="true">*</span></span>
+                <input
+                  className="input"
+                  required
+                  disabled={!isOwner || saveBusy}
+                  maxLength={SITE_CONFIG_LIMITS.siteName}
+                  value={draft.siteName}
+                  placeholder={t("settings.siteNamePlaceholder")}
+                  onChange={(event) => updateField("siteName", event.target.value)}
+                />
+              </label>
+              <label className="field">
+                <span className="field-label">{t("settings.siteTitleLabel")}<span className="field-required" aria-hidden="true">*</span></span>
+                <input
+                  className="input"
+                  required
+                  disabled={!isOwner || saveBusy}
+                  maxLength={SITE_CONFIG_LIMITS.siteTitle}
+                  value={draft.siteTitle}
+                  placeholder={t("settings.siteTitlePlaceholder")}
+                  onChange={(event) => updateField("siteTitle", event.target.value)}
+                />
+              </label>
+            </div>
+
+            <div className="field">
+              <label className="field-label" htmlFor={iconInputId}>
+                {t("settings.siteIconLabel")}
+                <span className="field-hint">{t("settings.siteIconHint")}</span>
+              </label>
+              <div className="settings-icon-row">
+                <span className="settings-icon-preview" title={t("settings.siteIconPreviewTitle")}>
+                  {previewIcon && !previewIsImage ? (
+                    <span className="settings-icon-text">{previewIcon}</span>
+                  ) : (
+                    <img
+                      src={previewIcon && previewIsImage && !iconBroken ? previewIcon : DEFAULT_FAVICON_URL}
+                      alt=""
+                      referrerPolicy="no-referrer"
+                      onError={() => setIconBroken(true)}
+                    />
+                  )}
+                </span>
+                <div className="settings-icon-input">
+                  <input
+                    id={iconInputId}
+                    className="input"
+                    disabled={!isOwner || saveBusy}
+                    value={draft.siteIcon}
+                    autoComplete="off"
+                    placeholder={t("settings.siteIconPlaceholder")}
+                    onChange={(event) => updateField("siteIcon", event.target.value)}
+                  />
+                  {isOwner && (
+                    <>
+                      <label className="settings-input-btn settings-upload-btn" title={t("settings.siteIconUploadTitle")}>
+                        <ImageUp aria-hidden="true" />
+                        <input type="file" accept={ICON_TYPES.join(",")} disabled={saveBusy} aria-label={t("settings.siteIconUploadAria")} onChange={(event) => void handleIconUpload(event)} />
+                      </label>
+                      {draft.siteIcon && (
+                        <button
+                          className="settings-input-btn settings-clear-btn"
+                          type="button"
+                          disabled={saveBusy}
+                          aria-label={t("settings.siteIconResetAria")}
+                          title={t("settings.siteIconResetTitle")}
+                          onClick={() => updateField("siteIcon", "")}
+                        >
+                          <RotateCcw aria-hidden="true" />
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <label className="field">
+              <span className="field-label">
+                {t("settings.siteDescLabel")}
+                <span className="field-hint">{t("settings.siteDescHint")}</span>
+              </span>
+              <textarea
+                className="textarea"
+                rows={2}
+                disabled={!isOwner || saveBusy}
+                maxLength={SITE_CONFIG_LIMITS.siteDescription}
+                value={draft.siteDescription}
+                placeholder={t("settings.siteDescPlaceholder")}
+                onChange={(event) => updateField("siteDescription", event.target.value)}
+              />
+            </label>
+
+            <div className="settings-grid-2">
+              <label className="field">
+                <span className="field-label">
+                  {t("settings.blogUrlLabel")}
+                  <span className="field-hint">{t("settings.blogUrlHint")}</span>
+                </span>
+                <input
+                  className="input"
+                  type="url"
+                  inputMode="url"
+                  disabled={!isOwner || saveBusy}
+                  value={draft.blogUrl}
+                  placeholder="https://zxublog.com"
+                  onChange={(event) => updateField("blogUrl", event.target.value)}
+                />
+              </label>
+
+              <div className="field">
+                <span className="field-label">
+                  {t("settings.defaultThemeLabel")}
+                  <span className="field-hint">{t("settings.defaultThemeHint")}</span>
+                </span>
+                <div className="settings-segmented is-compact" role="radiogroup" aria-label={t("settings.defaultThemeLabel")}>
+                  {(["system", "light", "dark"] as const).map((mode) => (
+                    <label key={mode}>
+                      <input type="radio" className="sr-only" name={`${siteFormId}-default-theme`} checked={draft.defaultTheme === mode} disabled={!isOwner || saveBusy} onChange={() => updateField("defaultTheme", mode)} />
+                      {mode === "system" ? t("settings.themeSystemShort") : mode === "light" ? t("settings.themeLightShort") : t("settings.themeDarkShort")}
+                    </label>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="field">
+              <label className="field-label" htmlFor={bgInputId}>
+                {t("settings.defaultBgLabel")}
+                <span className="field-hint">{t("settings.defaultBgHint")}</span>
+              </label>
+              <div className="settings-bg-presets-inline" role="group" aria-label={t("settings.defaultBgPresetsAria")}>
+                <button
+                  type="button"
+                  disabled={!isOwner || saveBusy}
+                  className={`settings-pill-btn${!draft.backgroundImage.trim() ? " is-active" : ""}`}
+                  onClick={() => updateField("backgroundImage", "")}
+                >
+                  {t("settings.defaultBgNone")}
+                </button>
+                {BACKGROUND_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    disabled={!isOwner || saveBusy}
+                    className={`settings-pill-btn${draft.backgroundImage.trim() === preset.src ? " is-active" : ""}`}
+                    onClick={() => {
+                      updateField("backgroundImage", preset.src);
+                      if (draft.backgroundOpacity < 0.35) updateField("backgroundOpacity", preset.recommendedOpacity);
+                    }}
+                  >
+                    {presetLabel(t, preset.id)}
+                  </button>
+                ))}
+              </div>
+              <div className="settings-icon-input">
+                <input
+                  id={bgInputId}
+                  className="input"
+                  disabled={!isOwner || saveBusy}
+                  value={draft.backgroundImage}
+                  autoComplete="off"
+                  placeholder={t("settings.defaultBgPlaceholder")}
+                  onChange={(event) => updateField("backgroundImage", event.target.value)}
+                />
+                {isOwner && (
+                  <>
+                    <label className="settings-input-btn settings-upload-btn" title={t("settings.defaultBgUploadTitle")}>
+                      <ImageUp aria-hidden="true" />
+                      <input type="file" accept={ICON_TYPES.join(",")} disabled={saveBusy} aria-label={t("settings.defaultBgUploadAria")} onChange={(event) => void handleBackgroundUpload(event)} />
+                    </label>
+                    {draft.backgroundImage && (
+                      <button
+                        className="settings-input-btn settings-clear-btn"
+                        type="button"
+                        disabled={saveBusy}
+                        aria-label={t("settings.defaultBgClearAria")}
+                        title={t("settings.defaultBgClearTitle")}
+                        onClick={() => updateField("backgroundImage", "")}
+                      >
+                        <Trash2 aria-hidden="true" />
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+              {draft.backgroundImage.trim() && (
+                <div className="settings-opacity-row">
+                  <label htmlFor={opacityInputId}>{t("settings.defaultBgBrightness")}</label>
+                  <input
+                    id={opacityInputId}
+                    type="range"
+                    min={20}
+                    max={100}
+                    step={2}
+                    disabled={!isOwner || saveBusy}
+                    value={Math.round(draft.backgroundOpacity * 100)}
+                    onChange={(event) => updateField("backgroundOpacity", Number(event.target.value) / 100)}
+                  />
+                  <span className="count">{Math.round(draft.backgroundOpacity * 100)}%</span>
+                </div>
+              )}
+            </div>
+          </form>
+        )}
       </div>
 
       {/* Tab 3: 数据备份 */}
       {isOwner && (
-      <div role="tabpanel" id={`${siteFormId}-panel-backup`} aria-labelledby={`${siteFormId}-tab-backup`} hidden={tab !== "backup"}>
-      {tab === "backup" && isOwner && (
-        <div className="settings-panel">
-          <div className="settings-backup-card">
-            <div>
-              <strong>导出导航备份</strong>
-              <p>下载包含全部分类、公开与私密站点、站长备注与收藏的完整 JSON 文件。网页恢复上限为 32 MiB。</p>
-            </div>
-            <button className="btn" type="button" disabled={backupBusy} onClick={() => void handleExportBackup()}>
-              <Download />导出 JSON
-            </button>
-          </div>
-
-          {exportNotice && <p role="status">{exportNotice}</p>}
-          <div className="settings-backup-card is-stack">
-            <div className="settings-backup-head">
-              <div>
-                <strong>从备份恢复</strong>
-                <p>选择先前导出的 JSON 备份文件，将在事务内完整替换当前导航数据。</p>
-              </div>
-              <label className={`btn settings-file-btn${backupBusy ? " is-disabled" : ""}`}>
-                <Upload />选择文件
-                <input type="file" accept="application/json,.json" disabled={backupBusy} onChange={(event) => void handleSelectImportFile(event)} />
-              </label>
-            </div>
-
-            {pendingImport && (
-              <div className="settings-import-confirm">
-                <p>
-                  已解析 <strong>{pendingImport.fileName}</strong>：{pendingImport.groups} 个分类、{pendingImport.sites} 个站点、{pendingImport.favorites} 条收藏。可在网页恢复，导入将覆盖现有导航数据。
-                </p>
-                <div className="settings-import-actions">
-                  <button className="btn is-compact" type="button" disabled={backupBusy} onClick={() => setPendingImport(null)}>取消</button>
-                  <button className="btn-danger is-compact" type="button" disabled={backupBusy} onClick={() => void confirmImportBackup()}>
-                    {backupBusy ? "正在导入…" : "确认覆盖导入"}
-                  </button>
+        <div role="tabpanel" id={`${siteFormId}-panel-backup`} aria-labelledby={`${siteFormId}-tab-backup`} hidden={tab !== "backup"}>
+          {tab === "backup" && isOwner && (
+            <div className="settings-panel">
+              <div className="settings-backup-card">
+                <div>
+                  <strong>{t("backup.exportTitle")}</strong>
+                  <p>{t("backup.exportDesc")}</p>
                 </div>
+                <button className="btn" type="button" disabled={backupBusy} onClick={() => void handleExportBackup()}>
+                  <Download aria-hidden="true" />{t("backup.exportButton")}
+                </button>
               </div>
-            )}
-          </div>
+
+              {exportNoticeKey && <p role="status">{t(exportNoticeKey)}</p>}
+              <div className="settings-backup-card is-stack">
+                <div className="settings-backup-head">
+                  <div>
+                    <strong>{t("backup.importTitle")}</strong>
+                    <p>{t("backup.importDesc")}</p>
+                  </div>
+                  <label className={`btn settings-file-btn${backupBusy ? " is-disabled" : ""}`}>
+                    <Upload aria-hidden="true" />{t("backup.chooseFile")}
+                    <input type="file" accept="application/json,.json" disabled={backupBusy} onChange={(event) => void handleSelectImportFile(event)} />
+                  </label>
+                </div>
+
+                {pendingImport && (
+                  <div className="settings-import-confirm">
+                    <p>
+                      {t("backup.importConfirm", pendingImport.fileName, pendingImport.groups, pendingImport.sites, pendingImport.favorites, pendingImport.exportDate)}
+                    </p>
+                    <div className="settings-import-actions">
+                      <button className="btn is-compact" type="button" disabled={backupBusy} onClick={() => setPendingImport(null)}>{t("common.cancel")}</button>
+                      <button className="btn-danger is-compact" type="button" disabled={backupBusy} onClick={() => void confirmImportBackup()}>
+                        {backupBusy ? t("backup.importing") : t("backup.confirmImport")}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       )}
-      </div>
-      )}
 
-      {error && <div className="form-error" role="alert">{error}</div>}
+      {errorText && <div className="form-error" role="alert">{errorText}</div>}
     </Overlay>
   );
 }
