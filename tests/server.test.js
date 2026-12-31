@@ -539,6 +539,22 @@ test('health, SPA fallback, security and cache headers and static traversal oper
   assert.equal((await api('/another/client/route')).response.status, 403);
 });
 
+test('static fonts use one-year immutable caching while backgrounds keep one-hour caching', async t => {
+  const { api, assets } = await navi(t);
+  await mkdir(join(assets, 'fonts'));
+  await mkdir(join(assets, 'backgrounds'));
+  await writeFile(join(assets, 'fonts', 'paper-brush-2.woff2'), 'woff2-bytes');
+  await writeFile(join(assets, 'backgrounds', 'cosmos.webp'), 'webp-bytes');
+  const font = await api('/fonts/paper-brush-2.woff2');
+  assert.equal(font.response.status, 200);
+  assert.equal(font.response.headers.get('content-type'), 'font/woff2');
+  assert.equal(font.response.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+  const background = await api('/backgrounds/cosmos.webp');
+  assert.equal(background.response.status, 200);
+  assert.equal(background.response.headers.get('content-type'), 'image/webp');
+  assert.equal(background.response.headers.get('cache-control'), 'public, max-age=3600');
+});
+
 test('large navigation backups round-trip only through the owner import endpoint', async t => {
   const app = await navi(t);
   await app.login();

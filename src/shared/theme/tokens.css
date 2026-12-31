@@ -1,150 +1,161 @@
 /*
- * 设计令牌。保留清晰排版层级，引入多层次色温、磨砂玻璃与光学色差变量。
- * 组件只引用这里的变量；新增主题 = 新增一组同名变量。
+ * 全站设计令牌：以蓝墨套印报面纸墨体系为准。
+ * 组件只引用这里的变量；同时支持系统 prefers-color-scheme 与显式 data-theme 两条路径。
  */
 :root {
   color-scheme: light;
-  --bg: #f4f6fb;
-  --surface: #fcfbfe;
-  --card: rgb(255 255 255 / .84);
-  --card-solid: #ffffff;
-  --fg: #181c28;
-  --muted: #5c6375;
-  --faint: #848ca0;
-  --border: rgb(118 132 166 / .22);
-  --border-strong: rgb(118 132 166 / .36);
-  --accent: #3b63f6;
-  --accent-strong: #1e3fb8;
-  --accent-soft: rgb(59 99 246 / .12);
-  --panel: rgb(232 237 248 / .78);
-  --success: #1f7a4c;
-  --danger: #b03a2e;
-  --danger-soft: #fae6e3;
-  --action-bg: #161b2a;
-  --action-fg: #ffffff;
-  --action-border: #252c40;
-  --action-hover: #252d45;
-  --private: #9a5b13;
-  --private-soft: rgb(245 184 85 / .18);
-  --star: #c97f10;
-  --shadow: rgb(18 28 56 / .16);
-  --veil: rgb(14 19 34 / .42);
+  --paper: #f3f5fa;
+  --ink: #17224c;
+  --ink-2: #4b577c;
+  --ink-3: #6d7899;
+  --rule: #c3cbe0;
+  --tint: #e4e9f5;
+  --slab: #1d329c;
+  --slab-dot: #7f97ff;
+  --slab-note: #ccd6ff;
+  --strip: #17224c;
+  --strip-fg: #f3f5fa;
+  --red: #cf2a18;
+  --red-fg: #ffffff;
+  --veil: rgb(14 19 40 / .5);
 
-  /* 磨砂玻璃与色差层 */
-  --glass-bg: rgb(255 255 255 / .72);
-  --glass-bg-hover: rgb(255 255 255 / .88);
-  --glass-border: rgb(255 255 255 / .75);
-  --glass-stroke: rgb(100 116 156 / .22);
-  --chroma-cyan: rgb(34 196 248 / .48);
-  --chroma-magenta: rgb(236 72 153 / .42);
-  --chroma-amber: rgb(245 158 11 / .36);
-  --ambient-a: rgb(99 132 255 / .18);
-  --ambient-b: rgb(244 139 177 / .15);
-  --ambient-c: rgb(56 202 198 / .14);
+  /* 旧令牌重映射到全站纸墨体系（不透明底色，无毛玻璃与彩色光晕） */
+  --bg: var(--paper);
+  --surface: var(--tint);
+  --card: var(--paper);
+  --card-solid: var(--paper);
+  --fg: var(--ink);
+  --muted: var(--ink-2);
+  --faint: var(--ink-3);
+  --border: var(--rule);
+  --border-strong: var(--ink-3);
+  --accent: var(--slab);
+  --accent-strong: var(--slab);
+  --accent-soft: var(--tint);
+  --panel: var(--tint);
+  --success: #1b6e44;
+  --danger: var(--red);
+  --danger-soft: color-mix(in srgb, var(--red) 11%, var(--paper));
+  --action-bg: var(--ink);
+  --action-fg: var(--paper);
+  --action-border: var(--ink);
+  --action-hover: var(--slab);
+  --private: #8a5110;
+  --private-soft: color-mix(in srgb, #b87314 14%, var(--paper));
+  --star: #b86f09;
+  --shadow: rgb(6 10 30 / .32);
 
-  /* 无图标时的字母底色：hsl(色相 饱和度 亮度)，色相由站点名算出 */
-  --mono-fg: 36%;
-  --mono-bg: 92%;
-  --mono-sat: 64%;
-
-  --font-serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", Georgia, serif;
-  --font-sans: Inter, "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  /* 字体 */
+  --serif: "Paper Song", "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", Georgia, serif;
+  --kai: "Paper Kai", "Kaiti SC", STKaiti, KaiTi, serif;
+  --brush: "Paper Brush", "Kaiti SC", KaiTi, cursive;
+  --sans: Inter, "Noto Sans SC", "Noto Sans CJK SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  --font-serif: var(--serif);
+  --font-sans: var(--sans);
   --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Consolas, monospace;
 
-  --radius-card: 12px;
-  --radius-control: 10px;
-  --radius-panel: 16px;
-  --content-width: 1240px;
-  --gutter: clamp(16px, 3vw, 32px);
-  --header-height: 60px;
+  /* 尺寸与圆角 */
+  --radius-card: 0px;
+  --radius-control: 2px;
+  --radius-panel: 0px;
+  --head: 60px;
+  --header-height: var(--head);
+  --pad: clamp(16px, 1.7vw, 32px);
+  --gutter: var(--pad);
+  --content-width: 1800px;
+}
+
+@media (max-width: 699px) {
+  :root {
+    --head: 97px;
+    --pad: 14px;
+  }
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bg: #0b0f19;
-    --surface: #121826;
-    --card: rgb(20 27 40 / .78);
-    --card-solid: #161e2e;
-    --fg: #eef2fa;
-    --muted: #aeb8cc;
-    --faint: #7d89a2;
-    --border: rgb(148 168 208 / .2);
-    --border-strong: rgb(148 168 208 / .34);
-    --accent: #7da8ff;
-    --accent-strong: #c8dbff;
-    --accent-soft: rgb(125 168 255 / .18);
-    --panel: rgb(30 40 58 / .82);
-    --success: #86e2ab;
-    --danger: #f79d92;
-    --danger-soft: rgb(185 56 48 / .24);
-    --action-bg: #101625;
-    --action-fg: #f8fafc;
-    --action-border: rgb(148 168 208 / .34);
-    --action-hover: #1e2940;
-    --private: #edc383;
-    --private-soft: rgb(237 195 131 / .16);
+    --paper: #0d121e;
+    --ink: #e4eaff;
+    --ink-2: #a9b4d3;
+    --ink-3: #8591b3;
+    --rule: #2a3552;
+    --tint: #1a2339;
+    --slab: #21379f;
+    --slab-dot: #8ba0ff;
+    --slab-note: #d3dbff;
+    --strip: #293a7c;
+    --strip-fg: #f0f3ff;
+    --red: #ff6f5c;
+    --red-fg: #240600;
+    --veil: rgb(2 5 14 / .66);
+
+    --bg: var(--paper);
+    --surface: var(--tint);
+    --card: var(--paper);
+    --card-solid: var(--paper);
+    --fg: var(--ink);
+    --muted: var(--ink-2);
+    --faint: var(--ink-3);
+    --border: var(--rule);
+    --border-strong: var(--ink-3);
+    --accent: var(--slab-dot);
+    --accent-strong: var(--slab-note);
+    --accent-soft: var(--tint);
+    --panel: var(--tint);
+    --success: #7fdca4;
+    --danger: var(--red);
+    --danger-soft: color-mix(in srgb, var(--red) 16%, var(--paper));
+    --action-bg: var(--ink);
+    --action-fg: var(--paper);
+    --action-border: var(--ink);
+    --action-hover: var(--slab);
+    --private: #ebc17c;
+    --private-soft: color-mix(in srgb, #ebc17c 16%, var(--paper));
     --star: #f4c66a;
-    --shadow: rgb(0 0 0 / .58);
-    --veil: rgb(2 5 14 / .62);
-
-    --glass-bg: rgb(16 23 36 / .62);
-    --glass-bg-hover: rgb(24 34 52 / .78);
-    --glass-border: rgb(255 255 255 / .14);
-    --glass-stroke: rgb(148 174 224 / .24);
-    --chroma-cyan: rgb(56 210 255 / .52);
-    --chroma-magenta: rgb(244 114 182 / .48);
-    --chroma-amber: rgb(251 191 36 / .38);
-    --ambient-a: rgb(76 118 255 / .22);
-    --ambient-b: rgb(219 88 168 / .16);
-    --ambient-c: rgb(32 198 188 / .16);
-
-    --mono-fg: 80%;
-    --mono-bg: 22%;
-    --mono-sat: 38%;
+    --shadow: rgb(2 5 14 / .64);
   }
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #0b0f19;
-  --surface: #121826;
-  --card: rgb(20 27 40 / .78);
-  --card-solid: #161e2e;
-  --fg: #eef2fa;
-  --muted: #aeb8cc;
-  --faint: #7d89a2;
-  --border: rgb(148 168 208 / .2);
-  --border-strong: rgb(148 168 208 / .34);
-  --accent: #7da8ff;
-  --accent-strong: #c8dbff;
-  --accent-soft: rgb(125 168 255 / .18);
-  --panel: rgb(30 40 58 / .82);
-  --success: #86e2ab;
-  --danger: #f79d92;
-  --danger-soft: rgb(185 56 48 / .24);
-  --action-bg: #101625;
-  --action-fg: #f8fafc;
-  --action-border: rgb(148 168 208 / .34);
-  --action-hover: #1e2940;
-  --private: #edc383;
-  --private-soft: rgb(237 195 131 / .16);
+  --paper: #0d121e;
+  --ink: #e4eaff;
+  --ink-2: #a9b4d3;
+  --ink-3: #8591b3;
+  --rule: #2a3552;
+  --tint: #1a2339;
+  --slab: #21379f;
+  --slab-dot: #8ba0ff;
+  --slab-note: #d3dbff;
+  --strip: #293a7c;
+  --strip-fg: #f0f3ff;
+  --red: #ff6f5c;
+  --red-fg: #240600;
+  --veil: rgb(2 5 14 / .66);
+
+  --bg: var(--paper);
+  --surface: var(--tint);
+  --card: var(--paper);
+  --card-solid: var(--paper);
+  --fg: var(--ink);
+  --muted: var(--ink-2);
+  --faint: var(--ink-3);
+  --border: var(--rule);
+  --border-strong: var(--ink-3);
+  --accent: var(--slab-dot);
+  --accent-strong: var(--slab-note);
+  --accent-soft: var(--tint);
+  --panel: var(--tint);
+  --success: #7fdca4;
+  --danger: var(--red);
+  --danger-soft: color-mix(in srgb, var(--red) 16%, var(--paper));
+  --action-bg: var(--ink);
+  --action-fg: var(--paper);
+  --action-border: var(--ink);
+  --action-hover: var(--slab);
+  --private: #ebc17c;
+  --private-soft: color-mix(in srgb, #ebc17c 16%, var(--paper));
   --star: #f4c66a;
-  --shadow: rgb(0 0 0 / .58);
-  --veil: rgb(2 5 14 / .62);
-
-  --glass-bg: rgb(16 23 36 / .62);
-  --glass-bg-hover: rgb(24 34 52 / .78);
-  --glass-border: rgb(255 255 255 / .14);
-  --glass-stroke: rgb(148 174 224 / .24);
-  --chroma-cyan: rgb(56 210 255 / .52);
-  --chroma-magenta: rgb(244 114 182 / .48);
-  --chroma-amber: rgb(251 191 36 / .38);
-  --ambient-a: rgb(76 118 255 / .22);
-  --ambient-b: rgb(219 88 168 / .16);
-  --ambient-c: rgb(32 198 188 / .16);
-
-  --mono-fg: 80%;
-  --mono-bg: 22%;
-  --mono-sat: 38%;
+  --shadow: rgb(2 5 14 / .64);
 }

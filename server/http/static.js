@@ -74,7 +74,10 @@ export async function serveStatic(pathname, directory) {
   }
   if (!file) throw notFound();
   const extension = extname(file);
-  const maxAge = relative(root, file).startsWith(`assets${sep}`) ? '31536000, immutable' : '3600';
+  const rel = relative(root, file);
+  // 构建产物（assets/）与自托管字体（fonts/）均走一年不可变缓存；字体内容变了必须换文件名，避免旧缓存命中缺字版本
+  const immutable = rel.startsWith(`assets${sep}`) || rel.startsWith(`fonts${sep}`);
+  const maxAge = immutable ? '31536000, immutable' : '3600';
   let body = await readFile(file);
   if (matchedPage === '/news' && extension === '.html') {
     const info = await stat(file);

@@ -680,7 +680,7 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
                   <input
                     id={localBgOpacityId}
                     type="range"
-                    min={20}
+                    min={0}
                     max={100}
                     step={2}
                     value={Math.round(activeBg.opacity * 100)}
@@ -942,7 +942,7 @@ export function ProfileSettingsDialog({ initialTab = "preferences", onClose }: P
                   <input
                     id={opacityInputId}
                     type="range"
-                    min={20}
+                    min={0}
                     max={100}
                     step={2}
                     disabled={!isOwner || saveBusy}

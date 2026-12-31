@@ -13,7 +13,7 @@ export function SiteFooter() {
       : t("footer.guestView");
   return (
     <footer className="site-footer">
-      <div className="site-container site-footer-inner">
+      <div className="site-footer-inner">
         <span>© {new Date().getFullYear()} {siteConfig.siteName}</span>
         <span>{mode}</span>
       </div>

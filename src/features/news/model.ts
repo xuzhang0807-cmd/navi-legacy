@@ -3,6 +3,8 @@
  * 不依赖 React 或路径别名，tests/daily-news-ui.test.js 可直接导入。
  */
 import type { Locale } from "../../shared/i18n/locale.ts";
+import { formatMastheadDate } from "../../shared/lib/date-format.ts";
+export { formatMastheadDate };
 import type {
   NewsArtKey,
   NewsCategoryOption,
@@ -682,29 +684,6 @@ export function formatCountdown(ms: number, locale: Locale): string {
     return min > 0 ? `${min}m ${pad2(sec)}s` : `${s}s`;
   }
   return min > 0 ? `${min}m ${pad2(sec)}d` : `${s}d`;
-}
-
-export function formatMastheadDate(date: Date, locale: Locale): { primary: string; secondary: string } {
-  if (locale === "zh") {
-    const primary = `${date.getMonth() + 1}月${date.getDate()}日 星期${"日一二三四五六"[date.getDay()]}`;
-    try {
-      const parts = new Intl.DateTimeFormat("zh-CN-u-ca-chinese", { month: "long", day: "numeric" }).formatToParts(date);
-      const dayRaw = parts.find((p) => p.type === "day")?.value ?? "";
-      const monthRaw = parts.find((p) => p.type === "month")?.value ?? "";
-      const n = parseInt(dayRaw, 10);
-      const num = "十一二三四五六七八九";
-      const day = Number.isNaN(n)
-        ? dayRaw
-        : n === 10 ? "初十" : n === 20 ? "二十" : n === 30 ? "三十" : "初十廿"[Math.floor(n / 10)] + num[n % 10];
-      if (monthRaw && day) return { primary, secondary: `农历${monthRaw}${day}` };
-    } catch {
-      /* 某些运行时不含农历日历数据时回退公历年份 */
-    }
-    return { primary, secondary: `${date.getFullYear()}年` };
-  }
-  const tag = locale === "id" ? "id-ID" : "en-US";
-  const primary = new Intl.DateTimeFormat(tag, { weekday: "short", month: "short", day: "numeric" }).format(date);
-  return { primary, secondary: String(date.getFullYear()) };
 }
 
 /** 规范化屏蔽词或屏蔽分类输入（按行或逗号拆分，去首尾空格并去重）。 */

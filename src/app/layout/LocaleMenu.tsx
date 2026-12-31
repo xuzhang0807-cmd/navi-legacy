@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { ChevronDown } from "lucide-react";
+import { Globe } from "lucide-react";
 import { LOCALE_OPTIONS, useI18n } from "@/shared/i18n";
 import "./locale-menu.css";
 
@@ -10,6 +10,7 @@ export function LocaleMenu() {
   const trigger = useRef<HTMLButtonElement>(null);
   const menuId = useId();
   const current = LOCALE_OPTIONS.find((option) => option.locale === locale) ?? LOCALE_OPTIONS[0];
+  const triggerLabel = locale === "zh" ? current.name : current.code;
 
   useEffect(() => {
     if (!open) return;
@@ -60,7 +61,7 @@ export function LocaleMenu() {
       }}
     >
       <button
-        className="btn locale-trigger"
+        className="ctl locale-trigger"
         type="button"
         ref={trigger}
         onKeyDown={handleKeyDown}
@@ -71,9 +72,8 @@ export function LocaleMenu() {
         aria-haspopup="true"
         onClick={() => setOpen((value) => !value)}
       >
-        <img className="locale-flag" src={`/icons/flag-${current.flag}.svg`} width={18} height={14} alt="" aria-hidden="true" />
-        <span className="locale-code">{current.code}</span>
-        <ChevronDown className={`locale-chevron${open ? " is-open" : ""}`} aria-hidden="true" />
+        <Globe aria-hidden="true" />
+        <span className="site-action-label locale-label">{triggerLabel}</span>
       </button>
 
       {open && (

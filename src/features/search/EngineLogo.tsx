@@ -1,34 +1,5 @@
 import { useId } from "react";
-import { useI18n } from "@/shared/i18n";
 import type { SearchEngineId } from "./engines";
-
-export type EngineVisual = {
-  accent: string;
-  glowA: string;
-  glowB: string;
-  glowC: string;
-};
-
-export const ENGINE_VISUALS: Record<SearchEngineId, EngineVisual> = {
-  google: {
-    accent: "#4285F4",
-    glowA: "#4285F4",
-    glowB: "#EA4335",
-    glowC: "#34A853",
-  },
-  bing: {
-    accent: "#0EA5E9",
-    glowA: "#38BDF8",
-    glowB: "#0284C7",
-    glowC: "#14B8A6",
-  },
-  duckduckgo: {
-    accent: "#DE5833",
-    glowA: "#FB923C",
-    glowB: "#DE5833",
-    glowC: "#FACC15",
-  },
-};
 
 export function EngineLogo({ id, className }: { id: SearchEngineId; className?: string }) {
   const uid = useId();
@@ -71,72 +42,5 @@ export function EngineLogo({ id, className }: { id: SearchEngineId; className?: 
       <path fill="#FBBF24" d="M12.4 11.7c1.9-.3 4.3.2 4.9 1.1.4.6-.3 1.4-1.6 1.5-1.5.1-3.1-.4-3.7-1.1-.4-.5-.2-1.4.4-1.5z" />
       <path fill="#22C55E" d="M8.8 15.8c1.1.8 2.4 1 3.7.7l-.5 1.8c-1.3.2-2.6 0-3.7-.7l.5-1.8z" />
     </svg>
-  );
-}
-
-/** 居中特色引擎主视觉海报：选中不同引擎时展示对应品牌大徽标与定制艺术字标。 */
-export function EnginePoster({ id }: { id: SearchEngineId }) {
-  const { t } = useI18n();
-  const tagline = t(`search.tagline.${id}`);
-
-  if (id === "google") {
-    return (
-      <div className="engine-poster is-google" key="google" aria-hidden="true">
-        <span className="engine-poster-aura" />
-        <div className="engine-poster-lockup">
-          <span className="engine-poster-wordmark engine-wordmark-google">
-            <span className="g-b">G</span>
-            <span className="g-r">o</span>
-            <span className="g-y">o</span>
-            <span className="g-b">g</span>
-            <span className="g-g">l</span>
-            <span className="g-r">e</span>
-          </span>
-        </div>
-        <span className="engine-poster-sub">
-          <span className="engine-poster-dot" />
-          {tagline}
-        </span>
-      </div>
-    );
-  }
-
-  if (id === "bing") {
-    return (
-      <div className="engine-poster is-bing" key="bing" aria-hidden="true">
-        <span className="engine-poster-aura" />
-        <div className="engine-poster-lockup">
-          <span className="engine-poster-emblem">
-            <EngineLogo id="bing" className="engine-poster-emblem-svg" />
-          </span>
-          <span className="engine-poster-wordmark engine-wordmark-bing">
-            <span className="bing-prefix">Microsoft</span>
-            <span className="bing-main">Bing</span>
-          </span>
-        </div>
-        <span className="engine-poster-sub">
-          <span className="engine-poster-dot" />
-          {tagline}
-        </span>
-      </div>
-    );
-  }
-
-  return (
-    <div className="engine-poster is-duckduckgo" key="duckduckgo" aria-hidden="true">
-      <span className="engine-poster-aura" />
-      <div className="engine-poster-lockup">
-        <span className="engine-poster-emblem">
-          <EngineLogo id="duckduckgo" className="engine-poster-emblem-svg" />
-        </span>
-        <span className="engine-poster-wordmark engine-wordmark-ddg">
-          DuckDuck<span>Go</span>
-        </span>
-      </div>
-      <span className="engine-poster-sub">
-        <span className="engine-poster-dot" />
-        {tagline}
-      </span>
-    </div>
   );
 }

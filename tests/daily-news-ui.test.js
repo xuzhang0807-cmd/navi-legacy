@@ -222,7 +222,7 @@ test("focus selection, distinct lead art assignment, arrival detection, and loca
 
 test("news page uses self-hosted fonts, live route, Overlay reuse, non-blocking Google Fonts, solid hearts, and zero backdrop blur", async () => {
   const [fontsCss, routes, overlays, board, newsCss, indexHtml, ofl] = await Promise.all([
-    readFile(new URL("../src/features/news/fonts.css", import.meta.url), "utf8"),
+    readFile(new URL("../src/shared/theme/fonts.css", import.meta.url), "utf8"),
     readFile(new URL("../src/app/routes.tsx", import.meta.url), "utf8"),
     readFile(new URL("../src/features/news/NewsOverlays.tsx", import.meta.url), "utf8"),
     readFile(new URL("../src/features/news/NewsBoard.tsx", import.meta.url), "utf8"),
@@ -245,7 +245,8 @@ test("news page uses self-hosted fonts, live route, Overlay reuse, non-blocking 
 
   const fontsDir = new URL("../src/public/fonts/", import.meta.url);
   const files = await readdir(fontsDir);
-  assert.ok(files.includes("paper-brush.woff2"));
+  assert.ok(files.includes("paper-brush-2.woff2"));
+  assert.ok(!files.includes("paper-brush.woff2"));
   let totalBytes = 0;
   for (const name of files) {
     if (!name.endsWith(".woff2")) continue;

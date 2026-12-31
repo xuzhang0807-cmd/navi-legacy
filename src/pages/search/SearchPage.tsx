@@ -16,7 +16,7 @@ import "./search-page.css";
 
 const NAVIGATION_PATH = "/navigation";
 
-/** 首页：网页搜索 + 站长收藏或公开常用站点。卡片区的加载、失败和空态不影响搜索框。 */
+/** 首页：日期刊头与网页搜索 + 站长收藏或公开常用站点。卡片区的加载、失败和空态不影响搜索框。 */
 export function SearchPage() {
   const { locale, t } = useI18n();
   const { session, isAdmin, identityKey, openLogin } = useSession();
@@ -55,15 +55,17 @@ export function SearchPage() {
     content = (
       <div className="nav-skeleton" aria-busy="true" aria-label={t("search.loadingQuickSites")}>
         <div className="nav-skeleton-title" />
-        <div className="nav-grid">{Array.from({ length: 4 }, (_, index) => <div key={index} className="nav-skeleton-card" />)}</div>
+        <div className="nav-grid">{Array.from({ length: 8 }, (_, index) => <div key={index} className="nav-skeleton-card" />)}</div>
       </div>
     );
   } else if (quick.sites.length) {
     content = (
-      <>
-        <QuickSites quick={quick} showPrivacy={mode === "owner"} manageTo={mode === "owner" ? `${NAVIGATION_PATH}#favorites` : undefined} />
-        <Link className="search-more" to={NAVIGATION_PATH}>{t("search.browseAll")}</Link>
-      </>
+      <QuickSites
+        quick={quick}
+        showPrivacy={mode === "owner"}
+        manageTo={mode === "owner" ? `${NAVIGATION_PATH}#favorites` : undefined}
+        browseTo={NAVIGATION_PATH}
+      />
     );
   } else if (mode === "owner") {
     content = (
@@ -88,10 +90,11 @@ export function SearchPage() {
   }
 
   return (
-    <div className="site-container search-page">
-      <h1 className="sr-only">{t("route.search")}</h1>
-      <SearchForm ref={inputRef} />
-      <div className="search-quick">{content}</div>
+    <div className="search-page">
+      <div className="search-sheet">
+        <SearchForm ref={inputRef} />
+        <div className="search-quick">{content}</div>
+      </div>
     </div>
   );
 }

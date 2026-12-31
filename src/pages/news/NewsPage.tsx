@@ -16,7 +16,6 @@ import { useNewsData } from "@/features/news/useNewsData";
 import { localizeError } from "@/shared/api/http";
 import { useSiteConfig } from "@/shared/config/SiteConfigProvider";
 import { useI18n } from "@/shared/i18n";
-import "@/features/news/fonts.css";
 import "@/features/news/news.css";
 
 type ActiveOverlay =

@@ -43,33 +43,34 @@ test("hovering never creates a pseudo-element, which would swallow the card's po
   }
 });
 
-test("the card opening effect stays within 1.5 to 2 seconds, and the large sidebar has no live blur", async () => {
+test("the card opening effect stays within 1.5 to 2 seconds, and zero backdrop blur remains", async () => {
   assert.ok(LAUNCH_MS >= 1500 && LAUNCH_MS <= 2000, String(LAUNCH_MS));
-  for (const [selector, body] of rules(await read("features/navigation/nav.css"))) {
-    if (/\.nav-(?:index|card)\b/.test(selector)) assert.doesNotMatch(body, /backdrop-filter/, selector);
+  const files = (await readdir(src, { recursive: true })).filter((name) => name.endsWith(".css"));
+  for (const file of files) {
+    assert.doesNotMatch(withoutComments(await read(file)), /backdrop-filter/, file);
   }
 });
 
-test("a lifted card is solid: opaque background, and never dimmed by hovering a neighbour", async () => {
+test("a lifted card is solid paper, and hovering never dims neighbouring cards", async () => {
   const css = rules(await read("features/navigation/nav.css"));
-  const face = css.find(([selector]) => selector === ".nav-card.is-tiltable[data-launch] .nav-card-face");
-  assert.match(face?.[1] ?? "", /background-color:\s*var\(--card-solid\)/);
+  const face = css.find(([selector]) => selector === ".nav-card[data-launch] .nav-card-face");
+  assert.match(face?.[1] ?? "", /background-color:\s*var\(--(?:paper|card-solid)\)/);
   const dim = css.filter(([selector, body]) => /:has\(\.nav-card[^)]*:hover\)/.test(selector) && /opacity/.test(body));
-  assert.ok(dim.length);
-  for (const [selector] of dim) assert.match(selector, /:not\([^)]*\[data-launch\]/, selector);
+  assert.equal(dim.length, 0);
 });
 
-test("no idle animation loops except loading skeletons, no heartbeat loop remains, and the wallpaper never animates filters", async () => {
+test("no idle animation loops except loading skeletons, no heartbeat loop, and no legacy glass/wallpaper filter transitions", async () => {
   const allowedInfinite = new Set([".nav-skeleton-card", ".news-skeleton-bar"]);
   const files = (await readdir(src, { recursive: true })).filter((name) => name.endsWith(".css"));
   for (const file of files) {
-    const css = await read(file);
+    const css = withoutComments(await read(file));
     assert.doesNotMatch(css, /\.news-beat\b|@keyframes\s+news-(?:beat|waves)\b/, `${file}: stale heartbeat style`);
+    assert.doesNotMatch(css, /\.has-bg\b|\.site-bg\b|\.site-ambient\b|--glass-|--chroma-|--ambient-/, `${file}: stale glass/wallpaper rule`);
     for (const [selector, body] of rules(css)) {
       if (/\binfinite\b/.test(body)) assert.ok(allowedInfinite.has(selector), `${file}: ${selector}`);
     }
   }
   for (const [selector, body] of rules(await read("app/layout/layout.css"))) {
-    if (selector.includes(".site-bg")) assert.doesNotMatch(body, /(?:^|[;\s])filter\s*:/, selector);
+    if (selector.includes(".ink-masthead")) assert.doesNotMatch(body, /transition[^;]*filter/, selector);
   }
 });

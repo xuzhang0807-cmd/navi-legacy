@@ -11,7 +11,7 @@ import { APP_ROUTES, NAVIGATION_PATH } from "../routes";
 import { LocaleMenu } from "./LocaleMenu";
 import { ProfileSettingsDialog, userInitials } from "./ProfileSettingsDialog";
 
-export function SiteHeader() {
+export function SiteHeader({ stuck = false }: { stuck?: boolean }) {
   const { t } = useI18n();
   const { session, status, isAuthenticated, isOwner, isAdmin, canEnableEdit, isBlogOwner, openLogin } = useSession();
   const { editing, setEditing } = useEditMode();
@@ -34,7 +34,7 @@ export function SiteHeader() {
 
   return (
     <>
-      <header className="site-header">
+      <header className={`site-header${stuck ? " is-stuck" : ""}`}>
         <div className="site-container site-header-inner">
           <Link to="/" className="site-brand">
             {showImageBrand && (
@@ -64,7 +64,7 @@ export function SiteHeader() {
             <LocaleMenu />
             {isAdmin && onNavigation && (
               <button
-                className="btn"
+                className="ctl site-edit-trigger"
                 type="button"
                 aria-pressed={editing}
                 aria-label={editing ? t("header.doneEditing") : t("header.edit")}
@@ -76,7 +76,7 @@ export function SiteHeader() {
             )}
             {!isOwner && canEnableEdit && isBlogOwner && onNavigation && (
               <button
-                className="btn"
+                className="ctl site-edit-trigger"
                 type="button"
                 aria-label={t("header.enableEditing")}
                 title={t("header.enableEditing")}
@@ -87,7 +87,7 @@ export function SiteHeader() {
             )}
             {isAuthenticated ? (
               <button
-                className="btn profile-trigger is-signed-in"
+                className="ctl profile-trigger is-signed-in"
                 type="button"
                 aria-haspopup="dialog"
                 aria-expanded={settingsOpen}
@@ -95,23 +95,22 @@ export function SiteHeader() {
                 onClick={() => setSettingsOpen(true)}
                 title={t("header.accountSettingsTitle", accountName)}
               >
-                <span className="account-avatar" aria-hidden="true">{userInitials(accountName, t("role.fallbackInitial"))}</span>
+                <i className="account-avatar" aria-hidden="true">{userInitials(accountName, t("role.fallbackInitial"))}</i>
                 <span className="site-action-label profile-trigger-name">{accountName}</span>
-                <SlidersHorizontal className="profile-trigger-gear" aria-hidden="true" />
               </button>
             ) : (
               <>
                 {waitingBlogConnect ? (
-                  <button className="btn guest-login is-waiting" type="button" disabled title={t("header.waitingBlogConnectTitle")}>
+                  <button className="ctl guest-login is-waiting" type="button" disabled title={t("header.waitingBlogConnectTitle")}>
                     <span>{t("header.waitingBlogConnect")}</span>
                   </button>
                 ) : (
-                  <button className="btn guest-login" type="button" aria-haspopup="dialog" onClick={openLogin}>
+                  <button className="ctl guest-login" type="button" aria-haspopup="dialog" onClick={openLogin}>
                     <LogIn aria-hidden="true" /><span>{t("header.signIn")}</span>
                   </button>
                 )}
                 <button
-                  className="btn profile-trigger"
+                  className="ctl profile-trigger is-icon-only"
                   type="button"
                   aria-haspopup="dialog"
                   aria-expanded={settingsOpen}

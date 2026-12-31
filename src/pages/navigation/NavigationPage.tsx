@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router";
-import { Compass, FolderPlus, LogIn, RotateCw, SearchX } from "lucide-react";
+import { Compass, FolderPlus, LogIn, RotateCw, Search, SearchX, X } from "lucide-react";
+import { DEFAULT_SITE_TITLE } from "@/shared/config/site-defaults";
 import { useSiteConfig } from "@/shared/config/SiteConfigProvider";
 import { useSession } from "@/features/auth/SessionProvider";
 import { onNavigationChanged, reorderGroups, reorderSites, setFavorite } from "@/features/navigation/api";
@@ -54,26 +55,34 @@ function useActiveSection(keys: string[]): [string | null, (key: string) => void
   useEffect(() => {
     const list = joined ? joined.split("|") : [];
     setActive((current) => (current && list.includes(current) ? current : list[0] ?? null));
-    if (!list.length || typeof IntersectionObserver === "undefined") return;
-    const visible = new Set<string>();
-    const observer = new IntersectionObserver((entries) => {
-      for (const entry of entries) {
-        if (entry.isIntersecting) visible.add(entry.target.id);
-        else visible.delete(entry.target.id);
+    if (!list.length) return;
+
+    const spy = () => {
+      const elements = list
+        .map((key) => ({ key, el: document.getElementById(key) }))
+        .filter((item): item is { key: string; el: HTMLElement } => Boolean(item.el));
+      if (!elements.length) return;
+      const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4;
+      if (atBottom) {
+        setActive(elements[elements.length - 1].key);
+        return;
       }
-      const first = list.find((key) => visible.has(key));
-      if (first) setActive(first);
-    }, { rootMargin: "-8% 0px -55% 0px" });
-    for (const key of list) {
-      const element = document.getElementById(key);
-      if (element) observer.observe(element);
-    }
-    return () => observer.disconnect();
+      const threshold = window.innerWidth < 1024 ? 150 : 190;
+      let current = elements[0].key;
+      for (const item of elements) {
+        if (item.el.getBoundingClientRect().top < threshold) current = item.key;
+      }
+      setActive(current);
+    };
+
+    spy();
+    window.addEventListener("scroll", spy, { passive: true });
+    return () => window.removeEventListener("scroll", spy);
   }, [joined]);
   return [active, setActive];
 }
 
-/** 导航目录页（/navigation）：分类目录、站内筛选、编辑、排序与收藏。 */
+/** 导航目录页（/navigation）：蓝墨刊头与筛选框 + 左侧目录 + 右侧细线站点格，保留编辑、排序与收藏。 */
 export function NavigationPage() {
   const { locale, t } = useI18n();
   const toast = useToast();
@@ -130,6 +139,9 @@ export function NavigationPage() {
   useSlashFocus(searchRef);
 
   const displayTitle = resolveDisplaySiteTitle(siteConfig.siteTitle, locale);
+  const isDefaultTitle = !siteConfig.siteTitle.trim() || siteConfig.siteTitle.trim() === DEFAULT_SITE_TITLE;
+  const mastheadHeading = isDefaultTitle ? t("nav.masthead") : displayTitle;
+  const useBrushHeading = isDefaultTitle && locale === "zh";
 
   useEffect(() => {
     document.title = `${displayTitle} · ${siteConfig.siteName}`;
@@ -340,12 +352,47 @@ export function NavigationPage() {
 
   return (
     <div className={`home${editing ? " is-editing-page" : ""}`}>
-      <h1 className="sr-only">{displayTitle}</h1>
+      <div className="nav-hero">
+        <h1 className={useBrushHeading ? "is-brush" : undefined}>{mastheadHeading}</h1>
+        {view && (
+          <p className="nav-hero-stats">
+            <b>{t("nav.siteCount", view.totals.sites)}</b>
+            <span>{t("nav.groupCount", view.totals.groups)}</span>
+          </p>
+        )}
+        <label className="nav-filter">
+          <Search aria-hidden="true" />
+          <span className="sr-only">{t("nav.filterLabel")}</span>
+          <input
+            ref={searchRef}
+            id="nav-search"
+            type="search"
+            value={query}
+            placeholder={t("nav.filterPlaceholder")}
+            autoComplete="off"
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && query) {
+                event.preventDefault();
+                setQuery("");
+              }
+            }}
+          />
+          {query && (
+            <button type="button" className="nav-search-clear" aria-label={t("nav.clearFilter")} onClick={() => setQuery("")}>
+              <X aria-hidden="true" />
+            </button>
+          )}
+        </label>
+      </div>
+
       {editing && (
-        <p className="site-container home-edit-hint">{t("nav.editingHint")}</p>
+        <div className="home-notice-wrap">
+          <p className="home-edit-hint">{t("nav.editingHint")}</p>
+        </div>
       )}
       {syncError && state.status === "ready" && (
-        <div className="site-container home-sync-wrap">
+        <div className="home-notice-wrap">
           <div className="home-sync-alert" role="alert">
             <p>{t(syncError.kind, localizeError(locale, syncError.reason, "nav.syncNetworkHint"))}</p>
             <button className="btn" type="button" disabled={retryingSync} onClick={() => void retrySync()}>
@@ -354,16 +401,14 @@ export function NavigationPage() {
           </div>
         </div>
       )}
-      <div className="site-container home-layout">
+
+      <div className="home-layout">
         <aside className="home-index">
           <NavIndex
-            ref={searchRef}
             sections={view?.sections ?? []}
             activeKey={activeKey}
-            query={query}
             showPrivacy={canViewPrivate}
             editing={editing}
-            onQueryChange={setQuery}
             onSelect={setActiveKey}
             onAddGroup={() => openEditor({ kind: "group" })}
           />

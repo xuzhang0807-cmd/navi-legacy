@@ -1,45 +1,58 @@
-/* 首页：820px 居中容器，顶部紧凑搜索舞台 + 下方 4 列 3D 磨砂卡片 */
-.site-container.search-page {
-  display: grid; align-content: start; gap: 38px;
-  max-width: calc(820px + 2 * var(--gutter));
-  padding-top: clamp(32px, 8vh, 88px); padding-bottom: 64px;
-}
-.search-quick { display: grid; gap: 14px; min-width: 0; }
-.search-quick .nav-empty {
-  padding-block: 36px; border: 1px solid var(--glass-border); border-radius: var(--radius-panel);
-  background: color-mix(in srgb, var(--card-solid) 82%, transparent);
-  backdrop-filter: blur(20px);
-  box-shadow: 0 14px 36px -18px rgb(5 10 24 / .36);
+/* 首页：900px 居中刊头与检索区 + 4 列细线常用站点格 */
+.search-page {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
 }
 
-.quick-sites-manage {
-  margin-left: auto; align-self: center; padding: 4px 10px; border-radius: 999px;
-  background: color-mix(in srgb, var(--card-solid) 78%, transparent);
-  border: 1px solid var(--glass-border);
-  color: var(--muted); font-size: 12px; text-decoration: none;
-  transition: color .15s ease, border-color .15s ease;
-}
-.quick-sites-manage:hover { color: var(--fg); border-color: var(--accent); }
-
-.search-more {
-  justify-self: center; display: inline-flex; align-items: center; gap: 6px;
-  padding: 7px 16px; border-radius: 999px;
-  border: 1px solid var(--glass-border);
-  background: color-mix(in srgb, var(--card-solid) 78%, transparent);
-  backdrop-filter: blur(16px) saturate(170%);
-  -webkit-backdrop-filter: blur(16px) saturate(170%);
-  box-shadow: 0 8px 22px -12px rgb(5 10 24 / .36);
-  color: var(--fg); font-size: 13px; font-weight: 500; text-decoration: none;
-  transition: color .16s ease, border-color .16s ease, box-shadow .18s ease;
-}
-.search-more:hover {
-  border-color: var(--accent);
-  box-shadow: 0 12px 28px -12px rgb(5 10 24 / .48);
+.search-sheet {
+  width: min(100% - 2 * var(--pad), 900px);
+  margin: 0 auto auto;
+  padding-bottom: 24px;
 }
 
-.search-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 6px; }
-.search-quick .search-empty-actions .btn { margin-top: 0; }
+.search-quick {
+  margin-top: clamp(28px, 5vh, 52px);
+  min-width: 0;
+}
 
-@media (max-width: 600px) {
-  .site-container.search-page { gap: 28px; padding-top: 24px; padding-bottom: 48px; }
+.search-quick .nav-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  column-gap: 22px;
+}
+
+.quick-sites-links {
+  margin-left: auto;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 14px;
+}
+.quick-sites-link {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.quick-sites-link:hover {
+  color: var(--slab);
+}
+
+.search-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+.search-quick .search-empty-actions .btn {
+  margin-top: 0;
+}
+
+@media (max-width: 699px) {
+  .search-quick .nav-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 14px;
+  }
 }

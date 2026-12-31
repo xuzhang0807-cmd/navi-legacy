@@ -1,26 +1,24 @@
 import {
-  forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState,
-  type CSSProperties, type FormEvent, type KeyboardEvent,
+  forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState,
+  type FormEvent, type KeyboardEvent,
 } from "react";
-import { ArrowRight } from "lucide-react";
 import { useI18n } from "@/shared/i18n";
-import { ENGINE_VISUALS, EngineLogo, EnginePoster } from "./EngineLogo";
-import { SEARCH_ENGINES, buildSearchUrl, engineById, type SearchEngineId } from "./engines";
+import { formatSearchDate, localDateKey, msUntilNextMidnight } from "@/shared/lib/date-format";
+import { EngineLogo } from "./EngineLogo";
+import { SEARCH_ENGINES, buildSearchUrl, engineById } from "./engines";
 import { useSearchEngine } from "./useSearchEngine";
 import "./search.css";
 
 /**
- * 网页搜索表单：居中特色引擎海报 + 精致紧凑搜索胶囊（聚焦平滑延展）+ 底部居中引擎切换条。
- * 引擎仍为原生单选框：方向键切换、整组一个 Tab 位，在单选上按 Enter 同样提交。
+ * 网页搜索表单：当天日期刊头（中文毛笔字 + 星期与农历）+ 引擎页签 + 横跨蓝墨与纸面的检索框。
+ * 引擎为原生单选框：方向键切换、整组一个 Tab 位，在单选上按 Enter 同样提交。
  */
 export const SearchForm = forwardRef<HTMLInputElement>(function SearchForm(_props, ref) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const [engineId, setEngineId] = useSearchEngine();
   const [query, setQuery] = useState("");
+  const [today, setToday] = useState(() => new Date());
   const inputRef = useRef<HTMLInputElement>(null);
-  const trackRef = useRef<HTMLDivElement>(null);
-  const tabRefs = useRef<Partial<Record<SearchEngineId, HTMLLabelElement | null>>>({});
-  const [indicator, setIndicator] = useState<{ left: number; width: number; ready: boolean }>({ left: 0, width: 0, ready: false });
 
   /** 输入法正在组词（compositionstart 到 compositionend 之间） */
   const composing = useRef(false);
@@ -33,34 +31,27 @@ export const SearchForm = forwardRef<HTMLInputElement>(function SearchForm(_prop
   }
   useImperativeHandle(ref, () => inputRef.current as HTMLInputElement);
 
-  const engine = engineById(engineId);
-  const visual = ENGINE_VISUALS[engineId];
-
-  const syncIndicator = useCallback(() => {
-    const active = tabRefs.current[engineId];
-    const track = trackRef.current;
-    if (!active || !track) return;
-    setIndicator({ left: active.offsetLeft, width: active.offsetWidth, ready: true });
-  }, [engineId]);
-
-  useLayoutEffect(() => {
-    syncIndicator();
-  }, [syncIndicator]);
-
+  // 跨零点更新：一次性的午夜定时 + 页面重新可见/聚焦时核对自然日，不运行常驻轮询定时器
   useEffect(() => {
-    const track = trackRef.current;
-    if (!track || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => syncIndicator());
-    observer.observe(track);
-    return () => observer.disconnect();
-  }, [syncIndicator]);
+    const syncDate = () => {
+      const now = new Date();
+      setToday((prev) => (localDateKey(prev) === localDateKey(now) ? prev : now));
+    };
+    const onVisibility = () => {
+      if (!document.hidden) syncDate();
+    };
+    const timer = window.setTimeout(syncDate, msUntilNextMidnight(today));
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("focus", syncDate);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", syncDate);
+    };
+  }, [today]);
 
-  function cycleEngine() {
-    const index = SEARCH_ENGINES.findIndex((item) => item.id === engineId);
-    const next = SEARCH_ENGINES[(index + 1) % SEARCH_ENGINES.length];
-    setEngineId(next.id);
-    inputRef.current?.focus();
-  }
+  const engine = engineById(engineId);
+  const dateInfo = useMemo(() => formatSearchDate(today, locale), [today, locale]);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -91,34 +82,47 @@ export const SearchForm = forwardRef<HTMLInputElement>(function SearchForm(_prop
     requestAnimationFrame(() => inputRef.current?.focus());
   }
 
-  const themeVars = {
-    "--engine-accent": visual.accent,
-    "--engine-glow-a": visual.glowA,
-    "--engine-glow-b": visual.glowB,
-    "--engine-glow-c": visual.glowC,
-  } as CSSProperties;
-
   return (
-    <form className="search-form" role="search" data-engine={engineId} style={themeVars} onSubmit={submit}>
-      {/* 居中特色引擎主视觉海报 */}
-      <div className="engine-poster-stage">
-        <EnginePoster id={engineId} />
+    <div className="search-stage">
+      <div className="search-day">
+        <h1 className={dateInfo.isBrush ? "is-brush" : undefined}>{dateInfo.headline}</h1>
+        <p>
+          <b>{dateInfo.weekday}</b>
+          <span>{dateInfo.secondary}</span>
+        </p>
       </div>
 
-      {/* 精致居中检索胶囊（聚焦自动舒展并触发背景景深） */}
-      <div className="search-field-shell">
-        <div className="search-field">
-          <button
-            className="search-field-badge"
-            type="button"
-            onClick={cycleEngine}
-            title={t("search.switchEngineTitle", engine.name)}
-            aria-label={t("search.switchEngineAria", engine.name)}
-          >
-            <span className="search-field-badge-inner" key={engineId}>
-              <EngineLogo id={engineId} className="search-field-logo" />
-            </span>
-          </button>
+      <form className="search-form" role="search" data-engine={engineId} onSubmit={submit}>
+        <fieldset className="search-engines">
+          <legend className="sr-only">{t("search.enginesLegend")}</legend>
+          <div className="search-engines-track">
+            {SEARCH_ENGINES.map((item) => {
+              const active = item.id === engineId;
+              return (
+                <label
+                  key={item.id}
+                  className={`search-engine${active ? " is-active" : ""}`}
+                  onPointerUp={(event) => { if (event.pointerType === "mouse") focusInputSoon(); }}
+                >
+                  <input
+                    className="sr-only"
+                    type="radio"
+                    name="navi-search-engine"
+                    value={item.id}
+                    checked={active}
+                    onChange={() => setEngineId(item.id)}
+                  />
+                  <span className="search-engine-inner">
+                    <EngineLogo id={item.id} className="search-engine-logo" />
+                    <span className="search-engine-name">{item.name}</span>
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+        </fieldset>
+
+        <div className="search-find-row">
           <label className="sr-only" htmlFor="web-search">{t("search.inputLabel", engine.name)}</label>
           <input
             ref={inputRef}
@@ -136,51 +140,11 @@ export const SearchForm = forwardRef<HTMLInputElement>(function SearchForm(_prop
             onCompositionStart={() => { composing.current = true; }}
             onCompositionEnd={() => { composing.current = false; holdSubmitThisTick(); }}
           />
-          {query ? null : <kbd aria-hidden="true">/</kbd>}
           <button className="search-submit" type="submit" aria-label={t("search.submitAria", engine.name)}>
-            <span className="search-submit-label">{t("search.submit")}</span>
-            <ArrowRight aria-hidden="true" />
+            {t("search.submit")}
           </button>
         </div>
-      </div>
-
-      {/* 紧凑居中引擎切换条 */}
-      <fieldset className="search-engines">
-        <legend className="sr-only">{t("search.enginesLegend")}</legend>
-        <div className="search-engines-track" ref={trackRef}>
-          {indicator.ready && (
-            <span
-              className="search-engine-pill"
-              aria-hidden="true"
-              style={{ transform: `translate3d(${indicator.left}px, 0, 0)`, width: `${indicator.width}px` }}
-            />
-          )}
-          {SEARCH_ENGINES.map((item) => {
-            const active = item.id === engineId;
-            return (
-              <label
-                key={item.id}
-                ref={(node) => { tabRefs.current[item.id] = node; }}
-                className={`search-engine${active ? " is-active" : ""}`}
-                onPointerUp={(event) => { if (event.pointerType === "mouse") focusInputSoon(); }}
-              >
-                <input
-                  className="sr-only"
-                  type="radio"
-                  name="navi-search-engine"
-                  value={item.id}
-                  checked={active}
-                  onChange={() => setEngineId(item.id)}
-                />
-                <span className="search-engine-inner">
-                  <EngineLogo id={item.id} className="search-engine-logo" />
-                  <span className="search-engine-name">{item.name}</span>
-                </span>
-              </label>
-            );
-          })}
-        </div>
-      </fieldset>
-    </form>
+      </form>
+    </div>
   );
 });

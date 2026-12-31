@@ -4,7 +4,7 @@ SIL Open Font License (OFL) Version 1.1
 This directory contains self-hosted WOFF2 subsets of the following open-source
 fonts, all licensed under the SIL Open Font License, Version 1.1:
 
-1. Ma Shan Zheng (paper-brush.woff2)
+1. Ma Shan Zheng (paper-brush-2.woff2)
    Copyright 2018 The MaShanZheng Project Authors
    https://github.com/googlefonts/mashanzheng
 

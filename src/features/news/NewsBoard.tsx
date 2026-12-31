@@ -931,7 +931,7 @@ export function NewsBoard({
     const slab = slabRef.current;
     const canvas = canvasRef.current;
     if (!slab || !canvas || !dots.length) return;
-    const dotColor = getComputedStyle(slab).getPropertyValue("--news-slab-dot").trim() || "#7f97ff";
+    const dotColor = getComputedStyle(slab).getPropertyValue("--slab-dot").trim() || "#7f97ff";
     drawHalftoneFrame(canvas, dotColor, slab.clientWidth, slab.clientHeight, tValue, dots, fromDotsRef.current);
   }, []);
 

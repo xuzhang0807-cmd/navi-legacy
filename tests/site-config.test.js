@@ -146,10 +146,10 @@ test('SiteHeader opens ProfileSettingsDialog and excludes password login inputs'
   assert.equal(MESSAGES.zh['settings.bgLabel'], '场景背景');
   assert.equal(MESSAGES.zh['settings.signInWithBlog'], '使用 Xublog 登录');
   assert.match(searchForm, /EngineLogo/);
-  assert.match(searchForm, /EnginePoster/);
-  assert.match(searchForm, /search-engine-pill/);
-  assert.match(navCard, /nav-card-chroma/);
-  assert.match(navCard, /--rx/);
+  assert.match(searchForm, /formatSearchDate/);
+  assert.doesNotMatch(searchForm, /EnginePoster|search-engine-pill/);
+  assert.match(navCard, /launchCard/);
+  assert.doesNotMatch(navCard, /nav-card-chroma|--rx/);
   assert.equal(/type=["']password["']|loginWithPassword|\/auth\/login/.test(dialog), false);
 });
 

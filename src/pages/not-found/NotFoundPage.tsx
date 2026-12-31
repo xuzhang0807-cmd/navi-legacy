@@ -14,11 +14,11 @@ export function NotFoundPage() {
   return (
     <section className="site-container not-found-section">
       <div className="not-found-card">
-        <p style={{ color: "var(--faint)", font: "12px/1 var(--font-mono)" }}>404</p>
-        <h1 style={{ font: "700 32px/1.2 var(--font-serif)" }}>{t("notFound.title")}</h1>
-        <p style={{ color: "var(--muted)" }}>{t("notFound.description")}</p>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-          <Link className="btn" to="/">{t("notFound.backSearch")}</Link>
+        <p className="not-found-code">404</p>
+        <h1>{t("notFound.title")}</h1>
+        <p>{t("notFound.description")}</p>
+        <div className="not-found-actions">
+          <Link className="btn-primary" to="/">{t("notFound.backSearch")}</Link>
           <Link className="btn" to="/navigation">{t("notFound.browseNavigation")}</Link>
         </div>
       </div>
