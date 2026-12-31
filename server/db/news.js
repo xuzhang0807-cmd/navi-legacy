@@ -47,6 +47,11 @@ export function createNewsStore(database) {
     INSERT INTO news_watch (account_key, selected, custom) VALUES (?, ?, ?)
     ON CONFLICT (account_key) DO UPDATE SET selected = excluded.selected, custom = excluded.custom
   `);
+  const columns = database.prepare('SELECT columns FROM news_columns WHERE account_key = ?');
+  const saveColumns = database.prepare(`
+    INSERT INTO news_columns (account_key, columns) VALUES (?, ?)
+    ON CONFLICT (account_key) DO UPDATE SET columns = excluded.columns
+  `);
   const config = database.prepare('SELECT value FROM configs WHERE key = ?');
   const saveConfig = database.prepare(`
     INSERT INTO configs (key, value) VALUES (?, ?)
@@ -67,7 +72,7 @@ export function createNewsStore(database) {
         blockCategories: JSON.stringify(blockCategories),
       });
     },
-    synced(items, { since, startedAt, finishedAt, fullSyncAt, cleanupAt, retentionCutoff, sources, removeMissing }) {
+    synced(items, { since, startedAt, finishedAt, fullSyncAt, cleanupAt, retentionCutoff, sources, taxonomy, removeMissing }) {
       transaction(database, () => {
         for (const [id, item] of items) {
           if (item) upsert.run(item);
@@ -79,6 +84,7 @@ export function createNewsStore(database) {
           }
         }
         if (cleanupAt !== null) clean.run(retentionCutoff);
+        if (taxonomy) saveConfig.run('news_taxonomy', JSON.stringify(taxonomy));
         success.run({ startedAt, finishedAt, fullSyncAt, cleanupAt, sources: JSON.stringify(sources) });
       });
       revision++;
@@ -91,6 +97,15 @@ export function createNewsStore(database) {
     saveWatch(accountKey, { selected, custom }) {
       saveWatch.run(accountKey, JSON.stringify(selected), JSON.stringify(custom));
     },
+    columns(accountKey) {
+      const row = columns.get(accountKey);
+      return row ? JSON.parse(row.columns) : null;
+    },
+    saveColumns(accountKey, list) {
+      saveColumns.run(accountKey, JSON.stringify(list));
+    },
+    taxonomy: () => JSON.parse(config.get('news_taxonomy')?.value ?? 'null'),
+    saveTaxonomy: categories => saveConfig.run('news_taxonomy', JSON.stringify(categories)),
     settings: () => JSON.parse(config.get('news_settings')?.value ?? 'null'),
     saveSettings(settings) {
       saveConfig.run('news_settings', JSON.stringify(settings));

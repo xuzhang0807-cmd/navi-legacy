@@ -1,10 +1,20 @@
 export type NewsSectionKey = "free" | "deal" | "open" | "dev" | "x" | "news";
 
+export type NewsFineColumnKey = `c-${string}`;
+
+export type NewsColumnKey = NewsSectionKey | NewsFineColumnKey;
+
 export type NewsArtKey = "coins" | "chip" | "dial" | "lock" | "copper" | "terminal" | "globe" | "ticket";
+
+export type NewsCategoryOption = {
+  key: string;
+  label: string;
+};
 
 export type NewsItem = {
   id: number | string;
   section: NewsSectionKey;
+  category?: string;
   title: string;
   note: string;
   summary: string;
@@ -42,10 +52,16 @@ export type NewsFeedResponse = {
   updatedAt: string | null;
   stale: boolean;
   nextSyncAt: string | null;
-  radarUrl: string | null;
+  radarUrl?: string | null;
+  columns?: NewsColumnKey[];
+  categories?: NewsCategoryOption[];
   focus: Array<number | string>;
   items: NewsItem[];
   radar?: NewsRadarDirectory | null;
+};
+
+export type NewsColumnsResponse = {
+  columns: NewsColumnKey[];
 };
 
 export type NewsListResponse = {

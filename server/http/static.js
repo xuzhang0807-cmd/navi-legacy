@@ -1,4 +1,4 @@
-import { readFile, realpath, stat } from 'node:fs/promises';
+import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { extname, relative, resolve, sep } from 'node:path';
 import { HttpError } from './errors.js';
 
@@ -9,6 +9,27 @@ const types = {
   '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.avif': 'image/avif', '.ico': 'image/x-icon', '.woff2': 'font/woff2',
 };
+
+const newsHintCache = new Map();
+
+async function newsPreloadHints(root, indexMtimeMs) {
+  const cached = newsHintCache.get(root);
+  if (cached && cached.mtimeMs === indexMtimeMs) return cached.tags;
+  let tags = '';
+  try {
+    const entries = await readdir(resolve(root, 'assets'));
+    const js = entries.find(name => /^NewsPage-[A-Za-z0-9_-]+\.js$/.test(name));
+    const css = entries.find(name => /^NewsPage-[A-Za-z0-9_-]+\.css$/.test(name));
+    const parts = [];
+    if (js) parts.push(`<link rel="modulepreload" crossorigin href="/assets/${js}" />`);
+    if (css) parts.push(`<link rel="stylesheet" crossorigin href="/assets/${css}" />`);
+    tags = parts.join('');
+  } catch {
+    /* minimal test directories may not contain an assets folder */
+  }
+  newsHintCache.set(root, { mtimeMs: indexMtimeMs, tags });
+  return tags;
+}
 
 function within(root, target) {
   const path = relative(root, target);
@@ -44,15 +65,28 @@ export async function serveStatic(pathname, directory) {
   if (!within(root, candidate)) throw new HttpError(403, 'FORBIDDEN_PATH', '禁止访问该路径');
   let file = await resolveFile(root, candidate);
   let status = 200;
+  let matchedPage = null;
   if (!file && !extname(pathname) && pathname !== '/assets' && !pathname.startsWith('/assets/')) {
     const page = pathname.replace(/\/+$/, '').toLowerCase() || '/';
+    matchedPage = page;
     status = pagePaths.includes(page) ? 200 : 404;
     file = await resolveFile(root, resolve(root, 'index.html'));
   }
   if (!file) throw notFound();
   const extension = extname(file);
   const maxAge = relative(root, file).startsWith(`assets${sep}`) ? '31536000, immutable' : '3600';
-  return new Response(await readFile(file), {
+  let body = await readFile(file);
+  if (matchedPage === '/news' && extension === '.html') {
+    const info = await stat(file);
+    const hints = await newsPreloadHints(root, info.mtimeMs);
+    if (hints) {
+      const html = body.toString('utf8');
+      if (html.includes('</head>')) {
+        body = Buffer.from(html.replace('</head>', `${hints}</head>`), 'utf8');
+      }
+    }
+  }
+  return new Response(body, {
     status,
     headers: {
       'Content-Type': types[extension] || 'application/octet-stream',

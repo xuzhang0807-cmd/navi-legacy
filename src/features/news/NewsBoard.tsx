@@ -3,39 +3,51 @@ import { SlidersHorizontal } from "lucide-react";
 import { useI18n, type Translator } from "@/shared/i18n";
 import { useTheme } from "@/shared/theme/ThemeProvider";
 import { buildHalftoneDots, drawHalftoneFrame } from "./art";
+import { buildCategoryLabelMap, resolveColumnLabel } from "./labels";
 import {
   FLIP_ROTATE_MS,
   HOUR_MS,
   LEAD_ROTATE_MS,
   MANUAL_HOLD_MS,
   NEW_BADGE_MS,
-  NEWS_SECTIONS,
   PRESET_WATCH_WORDS,
+  WATCH_MAX_SELECTED,
   WATCH_WORD_MAX_LEN,
+  belongsToColumn,
   findItemHits,
   formatCountdown,
   formatHM,
   formatMastheadDate,
   formatNewsDue,
   formatNewsWhen,
+  formatZhVerticalStrip,
   isPresetWatchWord,
   matchesWatchWord,
-  safeHttpUrl,
+  ownerColumnOf,
   type NormalizedNewsItem,
   type PresetWatchWord,
 } from "./model";
-import { BeatHeartIcon } from "./NewsOverlays";
-import type { NewsArtKey, NewsRadarDirectory, NewsSectionKey, NewsWatch } from "./types";
+import { HeartIcon } from "./NewsOverlays";
+import type {
+  NewsArtKey,
+  NewsCategoryOption,
+  NewsColumnKey,
+  NewsRadarDirectory,
+  NewsWatch,
+} from "./types";
 
 type NewsBoardProps = {
   items: readonly NormalizedNewsItem[];
   focusItems: readonly NormalizedNewsItem[];
   leadArts: ReadonlyMap<string, NewsArtKey>;
+  columns: readonly NewsColumnKey[];
+  categories: readonly NewsCategoryOption[];
   watch: NewsWatch;
   readIds: ReadonlySet<string>;
   arrivedIds: ReadonlySet<string>;
-  arrivedSections: ReadonlySet<NewsSectionKey>;
+  arrivedColumns: ReadonlySet<NewsColumnKey>;
   arrivedPulse: number;
+  swappedSlot: { slot: number; pulse: number } | null;
   updatedAtMs: number;
   stale: boolean;
   nextRefreshAtMs: number;
@@ -43,15 +55,16 @@ type NewsBoardProps = {
   lastArrivedCount: number;
   turnPulse: number;
   refreshing: boolean;
-  radarUrl: string | null;
+  hasRadarEntry: boolean;
   radar?: NewsRadarDirectory | null;
   isAdmin: boolean;
   overlayOpen: boolean;
   onRefresh: () => void;
   onToggleWatch: (word: string) => void;
   onAddWatch: (word: string) => boolean;
-  onOpenItem: (item: NormalizedNewsItem, fromSection?: NewsSectionKey) => void;
-  onOpenSection: (section: NewsSectionKey) => void;
+  onOpenItem: (item: NormalizedNewsItem, fromColumn?: NewsColumnKey) => void;
+  onOpenColumn: (column: NewsColumnKey) => void;
+  onOpenPicker: (slotIndex: number) => void;
   onOpenRadar: () => void;
   onOpenSettings: () => void;
 };
@@ -63,15 +76,18 @@ type PeekState = {
   sheet: HTMLDivElement;
 };
 
-type SectionRuntime = {
-  key: NewsSectionKey;
+type SlotRuntime = {
+  slot: number;
+  columnKey: NewsColumnKey;
   list: NormalizedNewsItem[];
   pages: number[];
+  paginated: boolean;
   page: number;
   holdUntil: number;
   peek: PeekState | null;
 };
 
+const SLOT_INDICES = [0, 1, 2, 3, 4, 5] as const;
 const SVG_NS = "http://www.w3.org/2000/svg";
 const PHONE_QUERY = "(max-width: 699px)";
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
@@ -81,8 +97,12 @@ const segmenter =
     ? new Intl.Segmenter("zh", { granularity: "word" })
     : null;
 
+const segmentCache = new Map<string, string>();
+
 function keepChineseWords(text: string): string {
-  if (!segmenter) return text;
+  if (!segmenter || !text) return text;
+  const cached = segmentCache.get(text);
+  if (cached !== undefined) return cached;
   let out = "";
   for (const { segment: w } of segmenter.segment(text)) {
     if (/[\u4e00-\u9fff]{2,4}/.test(w) && w.length < 5) {
@@ -91,6 +111,8 @@ function keepChineseWords(text: string): string {
       out += w;
     }
   }
+  if (segmentCache.size > 1200) segmentCache.clear();
+  segmentCache.set(text, out);
   return out;
 }
 
@@ -105,39 +127,17 @@ function createEl<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-function createBeatSvg(): SVGSVGElement {
+function createHeartSvg(): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("viewBox", "0 0 32 26");
+  svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("aria-hidden", "true");
-  svg.setAttribute("class", "news-heart news-beat");
-
-  const waves = document.createElementNS(SVG_NS, "g");
-  waves.setAttribute("class", "waves");
-  waves.setAttribute("fill", "none");
-  waves.setAttribute("stroke", "currentColor");
-  waves.setAttribute("stroke-width", "2.2");
-  waves.setAttribute("stroke-linecap", "round");
-  for (const d of ["M2.6 13.4A12.5 12.5 0 0 1 5.6 2.4", "M29.4 13.4A12.5 12.5 0 0 0 26.4 2.4"]) {
-    const path = document.createElementNS(SVG_NS, "path");
-    path.setAttribute("d", d);
-    waves.append(path);
-  }
-
-  const body = document.createElementNS(SVG_NS, "path");
-  body.setAttribute(
+  svg.setAttribute("class", "news-heart");
+  const path = document.createElementNS(SVG_NS, "path");
+  path.setAttribute(
     "d",
-    "M16 25.6 6.9 16.3C4 13.3 4.2 8.6 7.2 6.1c2.8-2.3 6.8-1.8 8.8 1.3 2-3.1 6-3.6 8.8-1.3 3 2.5 3.2 7.2.3 10.2z",
+    "M12 20.6 4.2 13C1.9 10.7 2 7 4.3 5a5.2 5.2 0 0 1 7.7.9A5.2 5.2 0 0 1 19.7 5c2.3 2 2.4 5.7.1 8z",
   );
-
-  const gloss = document.createElementNS(SVG_NS, "path");
-  gloss.setAttribute("d", "M9 10.6c.6-1.4 1.7-2.1 3-2");
-  gloss.setAttribute("fill", "none");
-  gloss.setAttribute("stroke", "#fff");
-  gloss.setAttribute("stroke-opacity", ".8");
-  gloss.setAttribute("stroke-width", "1.9");
-  gloss.setAttribute("stroke-linecap", "round");
-
-  svg.append(waves, body, gloss);
+  svg.append(path);
   return svg;
 }
 
@@ -147,6 +147,7 @@ function paintDomText(
   found: readonly string[],
   mark: boolean,
   hitSrFormatter: (words: readonly string[]) => string,
+  applySegmenter = true,
 ): void {
   container.textContent = "";
   let rest = text;
@@ -162,18 +163,16 @@ function paintDomText(
       }
     }
     if (at < 0) {
-      container.append(rest);
+      container.append(applySegmenter ? keepChineseWords(rest) : rest);
       break;
     }
-    if (at > 0) container.append(rest.slice(0, at));
-    container.append(createEl("span", "news-hit", rest.slice(at, at + word.length)));
+    if (at > 0) {
+      const head = rest.slice(0, at);
+      container.append(applySegmenter ? keepChineseWords(head) : head);
+    }
+    const matched = rest.slice(at, at + word.length);
+    container.append(createEl("span", "news-hit", applySegmenter ? keepChineseWords(matched) : matched));
     rest = rest.slice(at + word.length);
-  }
-
-  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
-  while (walker.nextNode()) {
-    const node = walker.currentNode as Text;
-    node.data = keepChineseWords(node.data);
   }
 
   if (found.length && mark) {
@@ -194,7 +193,7 @@ function paintDomText(
     } else {
       container.append(tail);
     }
-    tail.append(createBeatSvg());
+    tail.append(createHeartSvg());
     container.append(createEl("span", "sr-only", hitSrFormatter(found)));
   }
 }
@@ -205,11 +204,21 @@ function fitDomTitle(
   found: readonly string[],
   lines: number,
   hitSrFormatter: (words: readonly string[]) => string,
+  cachedLineHeight?: number,
 ): void {
   const text = item.text;
-  paintDomText(heading, text, found, true, hitSrFormatter);
+  // 未命中关注词时无需保留尾部红心，直接用 CSS line-clamp 省略，避免强制同步布局与二分重排
+  if (!found.length && lines > 0) {
+    paintDomText(heading, text, found, false, hitSrFormatter, true);
+    heading.classList.add("is-clamped");
+    heading.style.webkitLineClamp = String(lines);
+    return;
+  }
+  heading.classList.remove("is-clamped");
+  heading.style.webkitLineClamp = "";
+  paintDomText(heading, text, found, true, hitSrFormatter, true);
   if (!lines) return;
-  const lineHeight = parseFloat(getComputedStyle(heading).lineHeight);
+  const lineHeight = cachedLineHeight || parseFloat(getComputedStyle(heading).lineHeight);
   if (!lineHeight || Number.isNaN(lineHeight)) return;
   const max = lineHeight * lines + 3;
   if (heading.offsetHeight <= max) return;
@@ -219,12 +228,21 @@ function fitDomTitle(
   while (lo < hi) {
     const mid = (lo + hi + 1) >> 1;
     const candidate = `${text.slice(0, mid).replace(/[\s，。、：；,.:;（(【《“]+$/, "")}…`;
-    paintDomText(heading, candidate, found, true, hitSrFormatter);
+    paintDomText(heading, candidate, found, true, hitSrFormatter, false);
     if (heading.offsetHeight <= max) lo = mid;
     else hi = mid - 1;
   }
   const finalText = `${text.slice(0, lo).replace(/[\s，。、：；,.:;（(【《“]+$/, "")}…`;
-  paintDomText(heading, finalText, found, true, hitSrFormatter);
+  paintDomText(heading, finalText, found, true, hitSrFormatter, true);
+  if (heading.offsetHeight > max && lo > 1) {
+    let trimmed = lo - 1;
+    while (trimmed > 0) {
+      const candidate = `${text.slice(0, trimmed).replace(/[\s，。、：；,.:;（(【《“]+$/, "")}…`;
+      paintDomText(heading, candidate, found, true, hitSrFormatter, true);
+      if (heading.offsetHeight <= max) break;
+      trimmed--;
+    }
+  }
 }
 
 function attachSwipe(
@@ -328,11 +346,14 @@ export function NewsBoard({
   items,
   focusItems,
   leadArts,
+  columns,
+  categories,
   watch,
   readIds,
   arrivedIds,
-  arrivedSections,
+  arrivedColumns,
   arrivedPulse,
+  swappedSlot,
   updatedAtMs,
   stale,
   nextRefreshAtMs,
@@ -340,7 +361,7 @@ export function NewsBoard({
   lastArrivedCount,
   turnPulse,
   refreshing,
-  radarUrl,
+  hasRadarEntry,
   radar,
   isAdmin,
   overlayOpen,
@@ -348,7 +369,8 @@ export function NewsBoard({
   onToggleWatch,
   onAddWatch,
   onOpenItem,
-  onOpenSection,
+  onOpenColumn,
+  onOpenPicker,
   onOpenRadar,
   onOpenSettings,
 }: NewsBoardProps) {
@@ -370,31 +392,25 @@ export function NewsBoard({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const waitSpanRef = useRef<HTMLSpanElement>(null);
   const watchInputRef = useRef<HTMLInputElement>(null);
+  const chipBtnRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
   const runBarRefs = useRef<Array<HTMLSpanElement | null>>([]);
-  const colRefs = useRef<Record<NewsSectionKey, HTMLElement | null>>({
-    free: null, deal: null, open: null, dev: null, x: null, news: null,
-  });
-  const rollRefs = useRef<Record<NewsSectionKey, HTMLDivElement | null>>({
-    free: null, deal: null, open: null, dev: null, x: null, news: null,
-  });
-  const placeRefs = useRef<Record<NewsSectionKey, HTMLSpanElement | null>>({
-    free: null, deal: null, open: null, dev: null, x: null, news: null,
-  });
-  const morePageRefs = useRef<Record<NewsSectionKey, HTMLSpanElement | null>>({
-    free: null, deal: null, open: null, dev: null, x: null, news: null,
-  });
-  const moreBtnRefs = useRef<Record<NewsSectionKey, HTMLButtonElement | null>>({
-    free: null, deal: null, open: null, dev: null, x: null, news: null,
-  });
+  const colRefs = useRef<Array<HTMLElement | null>>([null, null, null, null, null, null]);
+  const rollRefs = useRef<Array<HTMLDivElement | null>>([null, null, null, null, null, null]);
+  const placeRefs = useRef<Array<HTMLSpanElement | null>>([null, null, null, null, null, null]);
+  const morePageRefs = useRef<Array<HTMLSpanElement | null>>([null, null, null, null, null, null]);
 
-  const runtimeRef = useRef<Record<NewsSectionKey, SectionRuntime>>({
-    free: { key: "free", list: [], pages: [], page: 0, holdUntil: 0, peek: null },
-    deal: { key: "deal", list: [], pages: [], page: 0, holdUntil: 0, peek: null },
-    open: { key: "open", list: [], pages: [], page: 0, holdUntil: 0, peek: null },
-    dev: { key: "dev", list: [], pages: [], page: 0, holdUntil: 0, peek: null },
-    x: { key: "x", list: [], pages: [], page: 0, holdUntil: 0, peek: null },
-    news: { key: "news", list: [], pages: [], page: 0, holdUntil: 0, peek: null },
-  });
+  const runtimeRef = useRef<SlotRuntime[]>(
+    SLOT_INDICES.map((slot) => ({
+      slot,
+      columnKey: columns[slot] ?? "free",
+      list: [],
+      pages: [],
+      paginated: false,
+      page: 0,
+      holdUntil: 0,
+      peek: null,
+    })),
+  );
 
   const leadRunRef = useRef(0);
   const leadHeldRef = useRef(false);
@@ -403,9 +419,11 @@ export function NewsBoard({
   const curLeadRef = useRef(0);
   const leadTimerRef = useRef<number | null>(null);
   const rafRef = useRef(0);
+  const phase2RafRef = useRef(0);
   const fromDotsRef = useRef<number[] | null>(null);
   const toDotsRef = useRef<number[] | null>(null);
 
+  const categoryLabels = useMemo(() => buildCategoryLabelMap(categories), [categories]);
   const watchSet = useMemo(() => new Set(watch.selected), [watch.selected]);
   const allWatchWords = useMemo(() => {
     const out: string[] = [...PRESET_WATCH_WORDS];
@@ -419,16 +437,17 @@ export function NewsBoard({
   }, [watch.custom, watch.selected]);
 
   const focusIdSet = useMemo(() => new Set(focusItems.map((i) => i.key)), [focusItems]);
-  const itemsBySection = useMemo(() => {
-    const map: Record<NewsSectionKey, NormalizedNewsItem[]> = {
-      free: [], deal: [], open: [], dev: [], x: [], news: [],
-    };
-    for (const item of items) map[item.section].push(item);
-    return map;
-  }, [items]);
 
-  const safeRadarUrl = useMemo(() => safeHttpUrl(radarUrl), [radarUrl]);
-  const hasRadarEntry = Boolean(safeRadarUrl || (radar && radar.groups?.length));
+  const slotLabels = useMemo(
+    () => SLOT_INDICES.map((slot) => resolveColumnLabel(columns[slot], categoryLabels, locale, t)),
+    [columns, categoryLabels, locale, t],
+  );
+
+  const itemsBySlot = useMemo(
+    () => SLOT_INDICES.map((slot) => items.filter((item) => belongsToColumn(item, columns[slot], columns))),
+    [items, columns],
+  );
+
   const recentHourCount = useMemo(() => {
     const now = Date.now();
     return items.filter((item) => item.at > 0 && now - item.at < HOUR_MS).length;
@@ -447,31 +466,30 @@ export function NewsBoard({
     return map;
   }, [allWatchWords, items]);
 
-  const sectionHitCounts = useMemo(() => {
+  const slotHitCounts = useMemo(() => {
     const now = Date.now();
-    const out: Record<NewsSectionKey, number> = { free: 0, deal: 0, open: 0, dev: 0, x: 0, news: 0 };
-    if (!watchSet.size) return out;
-    for (const sec of NEWS_SECTIONS) {
+    return SLOT_INDICES.map((slot) => {
+      if (!watchSet.size) return 0;
       let count = 0;
-      for (const item of itemsBySection[sec.key]) {
+      for (const item of itemsBySlot[slot]) {
         if (findItemHits(item, watchSet, now).length > 0) count++;
       }
-      out[sec.key] = count;
-    }
-    return out;
-  }, [itemsBySection, watchSet]);
+      return count;
+    });
+  }, [itemsBySlot, watchSet]);
 
-  // Keep refs to latest props/callbacks for imperative DOM helpers & interval tick
   const stateRef = useRef({
     items,
-    itemsBySection,
+    columns,
+    slotLabels,
+    itemsBySlot,
     focusItems,
     focusIdSet,
     leadArts,
     watchSet,
     readIds,
     arrivedIds,
-    arrivedSections,
+    arrivedColumns,
     locale,
     t,
     paused,
@@ -483,14 +501,16 @@ export function NewsBoard({
   });
   stateRef.current = {
     items,
-    itemsBySection,
+    columns,
+    slotLabels,
+    itemsBySlot,
     focusItems,
     focusIdSet,
     leadArts,
     watchSet,
     readIds,
     arrivedIds,
-    arrivedSections,
+    arrivedColumns,
     locale,
     t,
     paused,
@@ -505,7 +525,6 @@ export function NewsBoard({
     curLeadRef.current = curLead;
   }, [curLead]);
 
-  // Keep curLead valid when focusItems change
   useEffect(() => {
     if (curLead >= focusItems.length) {
       setCurLead(0);
@@ -514,7 +533,6 @@ export function NewsBoard({
     }
   }, [focusItems.length, curLead]);
 
-  // Restart stamp red ink flash when a refresh completes
   useEffect(() => {
     if (!turnPulse) return;
     setStampTurned(false);
@@ -526,13 +544,11 @@ export function NewsBoard({
     };
   }, [turnPulse]);
 
-  // Update date at midnight if tab stays open across days
   useEffect(() => {
     const id = window.setInterval(() => setNowDate(new Date()), 60_000);
     return () => window.clearInterval(id);
   }, []);
 
-  // Focus inline watch input when opened
   useEffect(() => {
     if (addingWatch) watchInputRef.current?.focus();
   }, [addingWatch]);
@@ -546,7 +562,7 @@ export function NewsBoard({
   }, []);
 
   const buildItemNode = useCallback(
-    (item: NormalizedNewsItem, isTop: boolean): HTMLAnchorElement => {
+    (item: NormalizedNewsItem, isTop: boolean, columnKey: NewsColumnKey): HTMLAnchorElement => {
       const { watchSet: wSet, readIds: rIds, arrivedIds: aIds, locale: loc, t: tr, onOpenItem: openItem } = stateRef.current;
       const now = Date.now();
       const found = findItemHits(item, wSet, now);
@@ -559,7 +575,7 @@ export function NewsBoard({
       a.onclick = (e) => {
         if (item.safeUrl && (e.metaKey || e.ctrlKey || e.shiftKey)) return;
         e.preventDefault();
-        openItem(item, item.section);
+        openItem(item, columnKey);
       };
       a.append(createEl("h3"));
       if (isTop && item.note) {
@@ -582,10 +598,16 @@ export function NewsBoard({
   );
 
   const fillSheet = useCallback(
-    (sheet: HTMLDivElement, list: readonly NormalizedNewsItem[], start: number): { n: number; short: boolean } => {
+    (
+      sheet: HTMLDivElement,
+      list: readonly NormalizedNewsItem[],
+      start: number,
+      columnKey: NewsColumnKey,
+      columnLabel: string,
+    ): { n: number; short: boolean } => {
       const { watchSet: wSet, t: tr } = stateRef.current;
       if (!list.length) {
-        sheet.append(createEl("p", "news-col-empty", tr("news.columnEmpty")));
+        sheet.append(createEl("p", "news-col-empty", tr("news.columnEmptyToday", columnLabel)));
         return { n: 0, short: false };
       }
       const phone = isPhoneViewport();
@@ -595,17 +617,30 @@ export function NewsBoard({
       let used = 0;
       const now = Date.now();
       const rows: Array<[HTMLAnchorElement, NormalizedNewsItem, string[]]> = [];
+      let topLineHeight = 0;
+      let restLineHeight = 0;
 
       for (let k = start; k < list.length; k++) {
         const item = list[k];
         const found = findItemHits(item, wSet, now);
-        const a = buildItemNode(item, n === 0);
+        const isTop = n === 0;
+        const a = buildItemNode(item, isTop, columnKey);
         sheet.append(a);
         const h3 = a.querySelector("h3") as HTMLHeadingElement;
-        fitDomTitle(h3, item, found, phone ? (room >= 57 ? 2 : 1) : n === 0 ? 3 : 2, formatHitSr);
+        let lh = 0;
+        if (found.length) {
+          if (isTop) {
+            if (!topLineHeight) topLineHeight = parseFloat(getComputedStyle(h3).lineHeight) || 0;
+            lh = topLineHeight;
+          } else {
+            if (!restLineHeight) restLineHeight = parseFloat(getComputedStyle(h3).lineHeight) || 0;
+            lh = restLineHeight;
+          }
+        }
+        fitDomTitle(h3, item, found, phone ? (room >= 57 ? 2 : 1) : isTop ? 3 : 2, formatHitSr, lh);
         const h = a.offsetHeight + (n ? 8 : 0);
         if (n && used + h > room) {
-          fitDomTitle(h3, item, found, 1, formatHitSr);
+          fitDomTitle(h3, item, found, 1, formatHitSr, lh);
           const slim = a.offsetHeight + 8;
           if (used + slim > room) {
             a.remove();
@@ -640,24 +675,17 @@ export function NewsBoard({
     [buildItemNode, formatHitSr],
   );
 
-  const updatePlaceText = useCallback((key: NewsSectionKey) => {
-    const rt = runtimeRef.current[key];
-    const { t: tr } = stateRef.current;
+  const updatePlaceText = useCallback((slot: number) => {
+    const rt = runtimeRef.current[slot];
     const totalPages = rt.pages.length;
     const text = totalPages > 1 ? `${rt.page + 1}/${totalPages}` : "";
-    const placeEl = placeRefs.current[key];
+    const placeEl = placeRefs.current[slot];
     if (placeEl) placeEl.textContent = text;
-    const morePageEl = morePageRefs.current[key];
+    const morePageEl = morePageRefs.current[slot];
     if (morePageEl) morePageEl.textContent = text;
-    const moreBtn = moreBtnRefs.current[key];
-    if (moreBtn) {
-      moreBtn.setAttribute(
-        "aria-label",
-        tr("news.mobileMoreAria", tr(`news.section.${key}`), Math.min(rt.page + 1, Math.max(1, totalPages)), Math.max(1, totalPages)),
-      );
-    }
-    const colEl = colRefs.current[key];
+    const colEl = colRefs.current[slot];
     if (colEl) {
+      colEl.dataset.column = rt.columnKey;
       colEl.dataset.page = String(rt.page);
       colEl.dataset.pages = rt.pages.join(",");
       colEl.dataset.total = String(rt.list.length);
@@ -665,26 +693,40 @@ export function NewsBoard({
   }, []);
 
   const makeSheet = useCallback(
-    (key: NewsSectionKey, page: number): HTMLDivElement | null => {
-      const roll = rollRefs.current[key];
+    (slot: number, page: number): HTMLDivElement | null => {
+      const roll = rollRefs.current[slot];
       if (!roll) return null;
-      const rt = runtimeRef.current[key];
+      const rt = runtimeRef.current[slot];
+      const label = stateRef.current.slotLabels[slot] ?? "";
       const sheet = createEl("div", "news-sheet");
       roll.append(sheet);
-      fillSheet(sheet, rt.list, rt.pages[page] ?? 0);
+      fillSheet(sheet, rt.list, rt.pages[page] ?? 0, rt.columnKey, label);
       return sheet;
     },
     [fillSheet],
   );
 
-  const paginateSection = useCallback(
-    (key: NewsSectionKey) => {
-      const roll = rollRefs.current[key];
+  const prepareSlotList = useCallback((slot: number) => {
+    const rt = runtimeRef.current[slot];
+    const { itemsBySlot: slotLists, focusIdSet: fIds, columns: cols } = stateRef.current;
+    const colKey = cols[slot];
+    const changedKey = rt.columnKey !== colKey;
+    rt.columnKey = colKey;
+    const allInCol = slotLists[slot] ?? [];
+    const nonFocus = allInCol.filter((i) => !fIds.has(i.key));
+    rt.list = nonFocus.length > 0 ? nonFocus : allInCol;
+    if (changedKey) rt.page = 0;
+    return changedKey;
+  }, []);
+
+  const paginateSlot = useCallback(
+    (slot: number) => {
+      const roll = rollRefs.current[slot];
       if (!roll) return;
-      const rt = runtimeRef.current[key];
-      const { itemsBySection: map, focusIdSet: fIds } = stateRef.current;
-      rt.list = map[key].filter((i) => !fIds.has(i.key));
+      const rt = runtimeRef.current[slot];
+      const label = stateRef.current.slotLabels[slot] ?? "";
       rt.pages = [];
+      rt.paginated = true;
       if (!rt.list.length) {
         rt.page = 0;
         return;
@@ -693,13 +735,13 @@ export function NewsBoard({
       roll.append(probe);
       for (let start = 0; start < rt.list.length; ) {
         probe.textContent = "";
-        let r = fillSheet(probe, rt.list, start);
+        let r = fillSheet(probe, rt.list, start, rt.columnKey, label);
         let at = start;
         if (r.short && rt.pages.length) {
           const prevStart = rt.pages[rt.pages.length - 1];
           while (r.short && at > prevStart + 1) {
             probe.textContent = "";
-            const q = fillSheet(probe, rt.list, at - 1);
+            const q = fillSheet(probe, rt.list, at - 1, rt.columnKey, label);
             if (at - 1 + q.n < rt.list.length) break;
             at--;
             r = q;
@@ -715,17 +757,28 @@ export function NewsBoard({
     [fillSheet],
   );
 
+  const ensurePaginated = useCallback(
+    (slot: number) => {
+      const rt = runtimeRef.current[slot];
+      if (!rt.paginated) {
+        paginateSlot(slot);
+        updatePlaceText(slot);
+      }
+    },
+    [paginateSlot, updatePlaceText],
+  );
+
   const showSheet = useCallback(
-    (key: NewsSectionKey, page: number, move: boolean, dir = 1) => {
-      const roll = rollRefs.current[key];
+    (slot: number, page: number, move: boolean, dir = 1) => {
+      const roll = rollRefs.current[slot];
       if (!roll) return;
-      const rt = runtimeRef.current[key];
+      const rt = runtimeRef.current[slot];
       rt.page = page;
       rt.peek = null;
       const old = roll.querySelector<HTMLDivElement>(".news-sheet:last-child");
-      const sheet = makeSheet(key, page);
+      const sheet = makeSheet(slot, page);
       if (!sheet) return;
-      updatePlaceText(key);
+      updatePlaceText(slot);
       for (const child of [...roll.children]) {
         if (child !== sheet && child !== old) child.remove();
       }
@@ -746,19 +799,21 @@ export function NewsBoard({
     [makeSheet, updatePlaceText],
   );
 
-  const turnSection = useCallback(
-    (key: NewsSectionKey, dir = 1, manual = false) => {
-      const rt = runtimeRef.current[key];
+  const turnSlot = useCallback(
+    (slot: number, dir = 1, manual = false) => {
+      ensurePaginated(slot);
+      const rt = runtimeRef.current[slot];
       if (manual) rt.holdUntil = performance.now() + MANUAL_HOLD_MS;
       const n = rt.pages.length;
-      if (n > 1) showSheet(key, (rt.page + dir + n) % n, true, dir);
+      if (n > 1) showSheet(slot, (rt.page + dir + n) % n, true, dir);
     },
-    [showSheet],
+    [ensurePaginated, showSheet],
   );
 
   const jumpToNextHit = useCallback(
-    (key: NewsSectionKey) => {
-      const rt = runtimeRef.current[key];
+    (slot: number) => {
+      ensurePaginated(slot);
+      const rt = runtimeRef.current[slot];
       const { watchSet: wSet } = stateRef.current;
       const now = Date.now();
       const ends = rt.pages.map((p, k) => [p, k + 1 < rt.pages.length ? rt.pages[k + 1] : rt.list.length] as const);
@@ -767,12 +822,12 @@ export function NewsBoard({
         const slice = rt.list.slice(ends[p][0], ends[p][1]);
         if (slice.some((item) => findItemHits(item, wSet, now).length > 0)) {
           rt.holdUntil = performance.now() + MANUAL_HOLD_MS;
-          if (p !== rt.page) showSheet(key, p, true, 1);
+          if (p !== rt.page) showSheet(slot, p, true, 1);
           return;
         }
       }
     },
-    [showSheet],
+    [ensurePaginated, showSheet],
   );
 
   /* ---------- 头条文案 + 网点图渲染 ---------- */
@@ -802,8 +857,8 @@ export function NewsBoard({
         box.append(p);
       }
 
+      const parts = item.text.split(/(?<=[，。！？：；!?])/).filter(Boolean);
       const paintClauses = () => {
-        const parts = item.text.split(/(?<=[，。！？：；!?])/).filter(Boolean);
         h.textContent = "";
         parts.forEach((part, k) => {
           const span = createEl("span", "news-clause");
@@ -811,27 +866,51 @@ export function NewsBoard({
           h.append(span);
         });
       };
+      paintClauses();
 
       const lines = phone ? 2 : 3;
       const room = slab.clientHeight * (phone ? 0.95 : 0.62);
-      const big = phone ? 27 : Math.min(58, Math.max(34, slab.clientWidth * 0.108));
+      const big = Math.floor(phone ? 27 : Math.min(58, Math.max(34, slab.clientWidth * 0.108)));
+
+      const fitsClauses = (size: number): boolean => {
+        h.style.fontSize = `${size}px`;
+        const eachSingleLine = [...h.children].every((c) => (c as HTMLElement).offsetHeight < size * 1.6);
+        return eachSingleLine && h.offsetHeight <= size * 1.24 * lines + 3 && box.offsetHeight <= room;
+      };
 
       if (!phone && /[，。！？：；].+/.test(item.text)) {
-        for (let size = big; size >= 27; size -= 1) {
-          h.style.fontSize = `${size}px`;
-          paintClauses();
-          const eachSingleLine = [...h.children].every((c) => (c as HTMLElement).offsetHeight < size * 1.6);
-          if (eachSingleLine && h.offsetHeight <= size * 1.24 * lines + 3 && box.offsetHeight <= room) return;
+        if (fitsClauses(27)) {
+          let lo = 27;
+          let hi = big;
+          while (lo < hi) {
+            const mid = (lo + hi + 1) >> 1;
+            if (fitsClauses(mid)) lo = mid;
+            else hi = mid - 1;
+          }
+          h.style.fontSize = `${lo}px`;
+          return;
         }
       }
 
       const minSize = phone ? 18 : 21;
-      for (let size = big; ; size -= 1) {
+      const fitsBox = (size: number): boolean => {
         h.style.fontSize = `${size}px`;
-        paintClauses();
-        if (size <= minSize || (h.offsetHeight <= size * 1.24 * lines + 3 && box.offsetHeight <= room)) break;
+        return h.offsetHeight <= size * 1.24 * lines + 3 && box.offsetHeight <= room;
+      };
+
+      let lo = minSize;
+      let hi = big;
+      if (fitsBox(big)) {
+        lo = big;
+      } else if (fitsBox(minSize)) {
+        while (lo < hi) {
+          const mid = (lo + hi + 1) >> 1;
+          if (fitsBox(mid)) lo = mid;
+          else hi = mid - 1;
+        }
       }
-      if (phone && h.offsetHeight > parseFloat(h.style.fontSize) * 1.24 * 3 + 3) {
+      h.style.fontSize = `${lo}px`;
+      if (phone && h.offsetHeight > lo * 1.24 * 3 + 3) {
         fitDomTitle(h, item, found, 3, formatHitSr);
       }
     },
@@ -907,37 +986,73 @@ export function NewsBoard({
     [computeLeadDots, drawLeadCanvas, morphLeadCanvas, paintLeadText],
   );
 
+  // 两阶段排布：先同步渲染 6 栏第 1 页与头条文字，首帧立即出字；下一帧再补算其余页码与网点图。
   const layoutAll = useCallback(
-    (resetPagesFor?: ReadonlySet<NewsSectionKey>) => {
-      for (const sec of NEWS_SECTIONS) {
-        paginateSection(sec.key);
-        const reset = Boolean(resetPagesFor?.has(sec.key));
-        const targetPage = reset ? 0 : runtimeRef.current[sec.key].page;
-        showSheet(sec.key, targetPage, reset, 1);
+    (resetColumnsFor?: ReadonlySet<NewsColumnKey>, animateChanged = false) => {
+      window.cancelAnimationFrame(phase2RafRef.current);
+      const pendingSlots: number[] = [];
+
+      for (const slot of SLOT_INDICES) {
+        const changedKey = prepareSlotList(slot);
+        const rt = runtimeRef.current[slot];
+        const reset = changedKey || Boolean(resetColumnsFor?.has(rt.columnKey));
+        if (reset) rt.page = 0;
+        if (rt.page === 0) {
+          rt.pages = rt.list.length ? [0] : [];
+          rt.paginated = rt.list.length <= 1;
+          showSheet(slot, 0, reset && animateChanged, 1);
+          if (!rt.paginated) pendingSlots.push(slot);
+        } else {
+          paginateSlot(slot);
+          showSheet(slot, rt.page, false, 1);
+        }
       }
+
       paintLeadText(curLeadRef.current);
       fromDotsRef.current = null;
-      const dots = computeLeadDots(curLeadRef.current);
-      toDotsRef.current = dots;
-      drawLeadCanvas(1, dots);
+
+      phase2RafRef.current = window.requestAnimationFrame(() => {
+        const dots = computeLeadDots(curLeadRef.current);
+        toDotsRef.current = dots;
+        drawLeadCanvas(1, dots);
+        let idx = 0;
+        const stepPaginate = () => {
+          if (idx >= pendingSlots.length) return;
+          const slot = pendingSlots[idx++];
+          if (!runtimeRef.current[slot].paginated) {
+            paginateSlot(slot);
+            updatePlaceText(slot);
+          }
+          if (idx < pendingSlots.length) {
+            phase2RafRef.current = window.requestAnimationFrame(stepPaginate);
+          }
+        };
+        stepPaginate();
+      });
     },
-    [computeLeadDots, drawLeadCanvas, paginateSection, paintLeadText, showSheet],
+    [computeLeadDots, drawLeadCanvas, paginateSlot, paintLeadText, prepareSlotList, showSheet, updatePlaceText],
   );
 
-  // Full layout whenever feed / focus / watch / locale / readIds change
   const lastArrivedPulseRef = useRef(0);
+  const lastSwappedPulseRef = useRef(0);
   useLayoutEffect(() => {
-    const resetSections = arrivedPulse !== lastArrivedPulseRef.current ? arrivedSections : undefined;
+    const hasNewArrived = arrivedPulse !== lastArrivedPulseRef.current;
+    const resetCols = hasNewArrived ? arrivedColumns : undefined;
     lastArrivedPulseRef.current = arrivedPulse;
-    layoutAll(resetSections);
-  }, [items, focusItems, watchSet, readIds, locale, arrivedIds, arrivedPulse, arrivedSections, layoutAll]);
 
-  // Repaint halftone dots immediately on light/dark theme change
+    if (swappedSlot && swappedSlot.pulse !== lastSwappedPulseRef.current) {
+      lastSwappedPulseRef.current = swappedSlot.pulse;
+      const rt = runtimeRef.current[swappedSlot.slot];
+      if (rt) rt.holdUntil = performance.now() + MANUAL_HOLD_MS;
+    }
+
+    layoutAll(resetCols, hasNewArrived);
+  }, [items, focusItems, columns, slotLabels, watchSet, readIds, locale, arrivedIds, arrivedPulse, arrivedColumns, swappedSlot, layoutAll]);
+
   useEffect(() => {
     if (toDotsRef.current) drawLeadCanvas(1, toDotsRef.current);
   }, [theme, drawLeadCanvas]);
 
-  // Re-layout on viewport resize & when self-hosted font slices finish loading
   useEffect(() => {
     const front = frontRef.current;
     if (!front) return;
@@ -960,24 +1075,26 @@ export function NewsBoard({
     };
   }, [layoutAll]);
 
-  // Attach mobile touch swipe handlers to all 6 rolls and the lead slab
+  // 绑定 6 栏和头条的移动端横滑手势
   useEffect(() => {
     const cleanups: Array<() => void> = [];
-    for (const sec of NEWS_SECTIONS) {
-      const roll = rollRefs.current[sec.key];
+    for (const slot of SLOT_INDICES) {
+      const roll = rollRefs.current[slot];
       if (!roll) continue;
-      const key = sec.key;
       cleanups.push(
         attachSwipe(roll, {
-          start: () => runtimeRef.current[key].pages.length > 1,
+          start: () => {
+            ensurePaginated(slot);
+            return runtimeRef.current[slot].pages.length > 1;
+          },
           move: (dx, w) => {
-            const rt = runtimeRef.current[key];
+            const rt = runtimeRef.current[slot];
             const dir = dx < 0 ? 1 : -1;
             if (rt.peek?.dir !== dir) {
               rt.peek?.sheet.remove();
               const page = (rt.page + dir + rt.pages.length) % rt.pages.length;
               const cur = roll.querySelector<HTMLDivElement>(".news-sheet:last-child");
-              const sheet = makeSheet(key, page);
+              const sheet = makeSheet(slot, page);
               if (cur && sheet) rt.peek = { dir, page, cur, sheet };
             }
             if (rt.peek) {
@@ -986,7 +1103,7 @@ export function NewsBoard({
             }
           },
           end: (dx, w, commit) => {
-            const rt = runtimeRef.current[key];
+            const rt = runtimeRef.current[slot];
             const k = rt.peek;
             rt.peek = null;
             rt.holdUntil = performance.now() + MANUAL_HOLD_MS;
@@ -1010,7 +1127,7 @@ export function NewsBoard({
             if (commit) {
               rt.page = k.page;
               if (stay !== roll.lastElementChild) roll.append(stay);
-              updatePlaceText(key);
+              updatePlaceText(slot);
             }
           },
         }),
@@ -1046,9 +1163,9 @@ export function NewsBoard({
     return () => {
       for (const fn of cleanups) fn();
     };
-  }, [goLead, makeSheet, updatePlaceText]);
+  }, [ensurePaginated, goLead, makeSheet, updatePlaceText]);
 
-  // 200ms heartbeat tick: countdown, auto-refresh, lead rotation, staggered column flip
+  // 200ms 节拍：刷新倒计时、自动刷新、头条轮转、六栏错开翻页
   useEffect(() => {
     let last = performance.now();
     const tick = () => {
@@ -1077,20 +1194,21 @@ export function NewsBoard({
       flipRunRef.current += dt;
       if (flipRunRef.current >= FLIP_ROTATE_MS) {
         flipRunRef.current = 0;
-        for (let k = 0; k < NEWS_SECTIONS.length; k++) {
-          const sec = NEWS_SECTIONS[turnAtRef.current++ % NEWS_SECTIONS.length];
-          const rt = runtimeRef.current[sec.key];
-          const colEl = colRefs.current[sec.key];
+        for (let k = 0; k < SLOT_INDICES.length; k++) {
+          const slot = SLOT_INDICES[turnAtRef.current++ % SLOT_INDICES.length];
+          ensurePaginated(slot);
+          const rt = runtimeRef.current[slot];
+          const colEl = colRefs.current[slot];
           if (
             isInteractiveBusy(colEl)
             || rt.peek
             || nowPerf < rt.holdUntil
-            || s.arrivedSections.has(sec.key)
+            || s.arrivedColumns.has(rt.columnKey)
             || rt.pages.length < 2
           ) {
             continue;
           }
-          turnSection(sec.key, 1, false);
+          turnSlot(slot, 1, false);
           break;
         }
       }
@@ -1101,9 +1219,10 @@ export function NewsBoard({
     return () => {
       window.clearInterval(id);
       window.cancelAnimationFrame(rafRef.current);
+      window.cancelAnimationFrame(phase2RafRef.current);
       if (leadTimerRef.current !== null) window.clearTimeout(leadTimerRef.current);
     };
-  }, [goLead, turnSection]);
+  }, [ensurePaginated, goLead, turnSlot]);
 
   const dateParts = useMemo(() => formatMastheadDate(nowDate, locale), [nowDate, locale]);
   const updatedHm = formatHM(updatedAtMs);
@@ -1113,6 +1232,18 @@ export function NewsBoard({
     const val = watchDraft.trim();
     setWatchDraft("");
     if (submit && val) onAddWatch(val);
+  }
+
+  function handleChipClick(word: string, active: boolean) {
+    const willActivate = !active && watch.selected.length < WATCH_MAX_SELECTED;
+    onToggleWatch(word);
+    if (willActivate && !isReducedMotion()) {
+      const heart = chipBtnRefs.current.get(word)?.querySelector<SVGSVGElement>(".news-heart");
+      heart?.animate?.(
+        [{ transform: "scale(.6)" }, { transform: "scale(1.35)", offset: 0.45 }, { transform: "scale(1)" }],
+        { duration: 320, easing: "cubic-bezier(.3,0,.3,1)" },
+      );
+    }
   }
 
   const radarTotal = radar?.total ?? items.length;
@@ -1200,7 +1331,7 @@ export function NewsBoard({
           </div>
         </div>
 
-        <div className="news-tools">
+        <div className={`news-tools${hasRadarEntry ? "" : " no-radar"}`}>
           <div className="news-watch" role="group" aria-label={t("news.watchGroupAria")}>
             {allWatchWords.map((word) => {
               const active = watchSet.has(word);
@@ -1208,18 +1339,16 @@ export function NewsBoard({
               return (
                 <button
                   key={word}
+                  ref={(node) => {
+                    if (node) chipBtnRefs.current.set(word, node);
+                    else chipBtnRefs.current.delete(word);
+                  }}
                   className="news-chip"
                   type="button"
                   aria-pressed={active}
-                  onClick={() => onToggleWatch(word)}
+                  onClick={() => handleChipClick(word, active)}
                 >
-                  {active ? (
-                    <BeatHeartIcon />
-                  ) : (
-                    <svg className="news-heart" viewBox="0 0 24 24" aria-hidden="true">
-                      <path d="M12 20.6 4.2 13C1.9 10.7 2 7 4.3 5a5.2 5.2 0 0 1 7.7.9A5.2 5.2 0 0 1 19.7 5c2.3 2 2.4 5.7.1 8z" />
-                    </svg>
-                  )}
+                  <HeartIcon />
                   <span>{watchChipLabel(word, t)}</span>
                   <i>{count}</i>
                 </button>
@@ -1278,7 +1407,7 @@ export function NewsBoard({
           type="button"
           onClick={() => {
             const current = focusItems[curLead];
-            if (current) onOpenItem(current, current.section);
+            if (current) onOpenItem(current, ownerColumnOf(current, columns));
           }}
         >
           <canvas ref={canvasRef} aria-hidden="true" />
@@ -1299,7 +1428,7 @@ export function NewsBoard({
                 >
                   <span className="news-tag">{t(`news.sectionShort.${item.section}`)}</span>
                   <span className="news-t">{item.text}</span>
-                  {hasHit && <BeatHeartIcon />}
+                  {hasHit && <HeartIcon />}
                   <time>{formatHM(item.at)}</time>
                   <span
                     className="news-run"
@@ -1323,17 +1452,19 @@ export function NewsBoard({
       </section>
 
       <div className="news-cols">
-        {NEWS_SECTIONS.map((sec) => {
-          const label = t(`news.section.${sec.key}`);
-          const totalInSec = itemsBySection[sec.key].length;
-          const hitCount = sectionHitCounts[sec.key];
-          const isArrived = arrivedSections.has(sec.key);
+        {SLOT_INDICES.map((slot) => {
+          const colKey = columns[slot];
+          const label = slotLabels[slot];
+          const totalInCol = itemsBySlot[slot].length;
+          const hitCount = slotHitCounts[slot];
+          const isArrived = arrivedColumns.has(colKey);
+          const zhStrip = locale === "zh" ? formatZhVerticalStrip(label) : null;
 
           return (
             <section
-              key={sec.key}
+              key={slot}
               ref={(node) => {
-                colRefs.current[sec.key] = node;
+                colRefs.current[slot] = node;
               }}
               className={`news-col${isArrived ? " is-arrived" : ""}${hitCount > 0 ? " has-hits" : ""}`}
               aria-label={label}
@@ -1343,22 +1474,41 @@ export function NewsBoard({
                   className="news-strip-name"
                   type="button"
                   title={t("news.stripAllTitle", label)}
-                  onClick={() => onOpenSection(sec.key)}
+                  onClick={() => onOpenColumn(colKey)}
                 >
-                  <span>
-                    {locale === "zh" && sec.zhLead ? (
-                      <>
-                        <b>{sec.zhLead}</b>
-                        {sec.zhRest}
-                      </>
+                  <span className={zhStrip ? `${zhStrip.sizeClass}${zhStrip.splitParts ? " is-split" : ""}`.trim() : undefined}>
+                    {zhStrip ? (
+                      zhStrip.lead ? (
+                        <>
+                          <b>{zhStrip.lead}</b>
+                          {zhStrip.rest}
+                        </>
+                      ) : zhStrip.splitParts ? (
+                        <>
+                          <span className="news-strip-part">{zhStrip.splitParts[0]}</span>
+                          <span className="news-strip-part">{zhStrip.splitParts[1]}</span>
+                        </>
+                      ) : (
+                        zhStrip.rest
+                      )
                     ) : (
                       label
                     )}
                   </span>
                   <i className="news-strip-all">
                     {t("news.stripAll")}
-                    <small>{totalInSec}</small>
+                    <small>{totalInCol}</small>
                   </i>
+                </button>
+
+                <button
+                  className="news-strip-swap"
+                  type="button"
+                  title={t("news.stripSwapTitle")}
+                  aria-label={t("news.stripSwapAria", label)}
+                  onClick={() => onOpenPicker(slot)}
+                >
+                  {t("news.stripSwap")}
                 </button>
 
                 <button
@@ -1367,11 +1517,11 @@ export function NewsBoard({
                   hidden={hitCount <= 0}
                   title={hitCount > 0 ? t("news.stripHitsTitle", hitCount) : undefined}
                   aria-label={hitCount > 0 ? t("news.stripHitsAria", label, hitCount) : undefined}
-                  onClick={() => jumpToNextHit(sec.key)}
+                  onClick={() => jumpToNextHit(slot)}
                 >
                   {hitCount > 0 && (
                     <>
-                      <BeatHeartIcon />
+                      <HeartIcon />
                       {hitCount}
                     </>
                   )}
@@ -1383,7 +1533,7 @@ export function NewsBoard({
                     type="button"
                     title={t("news.stripPrev")}
                     aria-label={t("news.stripPrevAria", label)}
-                    onClick={() => turnSection(sec.key, -1, true)}
+                    onClick={() => turnSlot(slot, -1, true)}
                   >
                     <svg viewBox="0 0 24 24" aria-hidden="true">
                       <path d="m6 14.5 6-6 6 6" fill="none" stroke="currentColor" strokeWidth="2.2" />
@@ -1392,7 +1542,7 @@ export function NewsBoard({
                   <span
                     className="news-strip-page"
                     ref={(node) => {
-                      placeRefs.current[sec.key] = node;
+                      placeRefs.current[slot] = node;
                     }}
                   />
                   <button
@@ -1400,7 +1550,7 @@ export function NewsBoard({
                     type="button"
                     title={t("news.stripNext")}
                     aria-label={t("news.stripNextAria", label)}
-                    onClick={() => turnSection(sec.key, 1, true)}
+                    onClick={() => turnSlot(slot, 1, true)}
                   >
                     <svg viewBox="0 0 24 24" aria-hidden="true">
                       <path d="m6 9.5 6 6 6-6" fill="none" stroke="currentColor" strokeWidth="2.2" />
@@ -1412,25 +1562,31 @@ export function NewsBoard({
               <div
                 className="news-roll"
                 ref={(node) => {
-                  rollRefs.current[sec.key] = node;
+                  rollRefs.current[slot] = node;
                 }}
               />
 
-              <button
-                className="news-more"
-                type="button"
-                ref={(node) => {
-                  moreBtnRefs.current[sec.key] = node;
-                }}
-                onClick={() => onOpenSection(sec.key)}
-              >
+              <div className="news-more">
                 <span
                   ref={(node) => {
-                    morePageRefs.current[sec.key] = node;
+                    morePageRefs.current[slot] = node;
                   }}
                 />
-                <b>{t("news.stripAll")}</b>
-              </button>
+                <button
+                  type="button"
+                  aria-label={t("news.stripSwapAria", label)}
+                  onClick={() => onOpenPicker(slot)}
+                >
+                  {t("news.mobileSwap")}
+                </button>
+                <button
+                  type="button"
+                  aria-label={t("news.stripAllTitle", label)}
+                  onClick={() => onOpenColumn(colKey)}
+                >
+                  {t("news.stripAll")}
+                </button>
+              </div>
             </section>
           );
         })}

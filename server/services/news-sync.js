@@ -1,4 +1,4 @@
-import { RadarError, radarText } from './news-radar.js';
+import { RadarError, parseRadarTaxonomy, radarText } from './news-radar.js';
 
 export const newsDay = 24 * 60 * 60 * 1000;
 export const newsRetention = 7 * newsDay;
@@ -117,11 +117,19 @@ export function createNewsSync(store, readRadar, now) {
         id: radarText(source?.id, 160), name: radarText(source?.name, 160),
       }));
       if (sources.some(source => !source.id)) throw new RadarError('INVALID_SOURCES');
+      let taxonomy = null;
+      if (fullSync || !store.taxonomy()) {
+        try {
+          taxonomy = parseRadarTaxonomy(await readRadar('api/taxonomy', {}, deadline));
+        } catch (error) {
+          if (deadline.aborted) throw error;
+        }
+      }
       const { items, removeMissing } = await fetchItems(readRadar, since, deadline);
       deadline.throwIfAborted();
       const finishedAt = now();
       store.synced(items, {
-        since, startedAt, finishedAt, sources, removeMissing,
+        since, startedAt, finishedAt, sources, taxonomy, removeMissing,
         fullSyncAt: fullSync ? startedAt : null,
         cleanupAt: state.lastCleanupAt === null || startedAt - state.lastCleanupAt >= newsDay ? startedAt : null,
         retentionCutoff: startedAt - newsRetention,

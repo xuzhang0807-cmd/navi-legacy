@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { errorMessage } from "@/shared/api/http";
+import { discardPreloadedRequests, errorMessage } from "@/shared/api/http";
 import { getLocale, translate } from "@/shared/i18n";
+import { clearNewsCache } from "@/shared/lib/news-cache";
 import { useToast } from "@/shared/ui/Toast";
 import { getSession, logout as logoutRequest, safeExternalUrl, startBlogLogin, type Session } from "./api";
 import { loginNotice, loginReturnTo } from "./urls";
@@ -59,21 +60,35 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [notice, setNotice] = useState(() => loginNotice(new URL(window.location.href)));
   const dismissNotice = useCallback(() => setNotice(null), []);
   const [status, setStatus] = useState<SessionStatus>("checking");
-  const [previewAsGuest, setPreviewAsGuest] = useState(false);
+  const [previewAsGuest, setPreviewAsGuestState] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
   const [blogLogoutOffer, setBlogLogoutOffer] = useState<string | null>(null);
   const seq = useRef(0);
+
+  const setPreviewAsGuest = useCallback((value: boolean) => {
+    if (value) {
+      clearNewsCache();
+      discardPreloadedRequests(["/news", "/news/watch"]);
+    }
+    setPreviewAsGuestState(value);
+  }, []);
 
   const refresh = useCallback(async () => {
     const id = ++seq.current;
     try {
       const next = await getSession();
       if (id !== seq.current) return;
+      if (next.blogUnavailable || next.role === "guest") {
+        clearNewsCache();
+        discardPreloadedRequests(["/news", "/news/watch"]);
+      }
       setStatus(next.blogUnavailable ? "unavailable" : "ready");
       setSession(next.blogUnavailable ? guestSession(next) : next);
     } catch {
       // 拿不到会话时按访客处理，绝不沿用旧的登录身份
       if (id !== seq.current) return;
+      clearNewsCache();
+      discardPreloadedRequests(["/news", "/news/watch"]);
       setStatus("unavailable");
       setSession(guestSession);
     }
@@ -133,6 +148,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const logout = useCallback(async () => {
     const wasBlog = session?.user?.method === "blog";
     const logoutUrl = safeExternalUrl(session?.blogLogoutUrl);
+    clearNewsCache();
+    discardPreloadedRequests(["/news", "/news/watch"]);
     try {
       await logoutRequest();
       // 退出已生效，不等下一次会话请求就收起私密内容。
@@ -155,6 +172,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [session, refresh, toast]);
 
   const handleUnauthorized = useCallback(() => {
+    clearNewsCache();
+    discardPreloadedRequests(["/news", "/news/watch"]);
     toast(translate(getLocale(), "auth.toastSessionExpired"), "error");
     void refresh();
   }, [refresh, toast]);

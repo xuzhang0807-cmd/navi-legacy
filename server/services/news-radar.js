@@ -43,6 +43,20 @@ export function createRadarClient(baseUrl, request, timeoutMs = 8000) {
   };
 }
 
+export function parseRadarTaxonomy(taxonomy) {
+  if (!Array.isArray(taxonomy?.categories)) throw new RadarError('INVALID_TAXONOMY');
+  const seen = new Set();
+  const categories = [];
+  for (const row of taxonomy.categories) {
+    if (!row || typeof row.key !== 'string') throw new RadarError('INVALID_TAXONOMY');
+    const key = radarText(row.key, 64);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    categories.push({ key, label: radarText(row.label, 160) || key });
+  }
+  return categories;
+}
+
 function radarOverview(taxonomy, stats, updatedAt) {
   const validCount = count => Number.isSafeInteger(count) && count >= 0;
   if (!Array.isArray(taxonomy?.groups) || !Array.isArray(taxonomy.categories)
@@ -76,6 +90,7 @@ function categoryLink(publicUrl, category) {
 export function createRadarOverview(store, readRadar, publicUrl, now) {
   const controller = new AbortController();
   let pending;
+  let pendingTaxonomy;
   let attemptedAt = -Infinity;
 
   async function refresh(previous, time) {
@@ -88,6 +103,11 @@ export function createRadarOverview(store, readRadar, publicUrl, now) {
       signal.throwIfAborted();
       const snapshot = radarOverview(taxonomy, stats, now());
       store.saveRadarOverview(snapshot);
+      try {
+        store.saveTaxonomy(parseRadarTaxonomy(taxonomy));
+      } catch {
+        /* taxonomy list is best-effort alongside overview */
+      }
       return snapshot;
     } catch {
       return previous;
@@ -95,6 +115,24 @@ export function createRadarOverview(store, readRadar, publicUrl, now) {
   }
 
   return {
+    async loadTaxonomy() {
+      const existing = store.taxonomy();
+      if (existing) return existing;
+      if (!pendingTaxonomy) {
+        pendingTaxonomy = (async () => {
+          try {
+            const raw = await readRadar('api/taxonomy', {}, controller.signal);
+            controller.signal.throwIfAborted();
+            const parsed = parseRadarTaxonomy(raw);
+            store.saveTaxonomy(parsed);
+            return parsed;
+          } catch {
+            return null;
+          }
+        })().finally(() => { pendingTaxonomy = null; });
+      }
+      return pendingTaxonomy;
+    },
     async get() {
       const time = now();
       let snapshot = store.radarOverview();

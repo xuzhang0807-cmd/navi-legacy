@@ -3,7 +3,14 @@ import { NavigationPage } from "@/pages/navigation/NavigationPage";
 import type { MessageKey } from "@/shared/i18n";
 import { RootRoute, SearchRedirect } from "./redirects";
 
-const NewsPage = lazy(() => import("@/pages/news/NewsPage"));
+let newsPagePromise: Promise<typeof import("@/pages/news/NewsPage")> | null = null;
+
+export function loadNewsPage() {
+  if (!newsPagePromise) newsPagePromise = import("@/pages/news/NewsPage");
+  return newsPagePromise;
+}
+
+const NewsPage = lazy(loadNewsPage);
 
 /**
  * 页面路由表。新增模块：加一项，再在 src/pages/<名称>/ 写页面。

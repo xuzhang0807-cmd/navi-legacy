@@ -4,7 +4,23 @@
  */
 import type { Role, Session } from "@/features/auth/api";
 import type { NavGroup, NavSite, NavigationData } from "@/features/navigation/types";
-import type { NewsFeedResponse, NewsItem, NewsListResponse, NewsSectionKey, NewsSettings, NewsWatch } from "@/features/news/types";
+import {
+  DEFAULT_NEWS_COLUMNS,
+  EXCLUDED_FINE_CATEGORIES,
+  FINE_COLUMN_PREFIX,
+  belongsToColumn,
+  normalizeCategoryKey,
+  resolveNewsColumns,
+} from "@/features/news/model";
+import type {
+  NewsCategoryOption,
+  NewsColumnKey,
+  NewsFeedResponse,
+  NewsItem,
+  NewsListResponse,
+  NewsSettings,
+  NewsWatch,
+} from "@/features/news/types";
 import { ApiError, type HttpMethod } from "@/shared/api/http";
 import { DEFAULT_SITE_CONFIG, SITE, type SiteConfig } from "@/shared/config/site";
 import { DEMO_FAVORITES, createDemoGroups } from "./data";
@@ -30,6 +46,7 @@ const state = {
   newsWatchByUser: {
     KazeRush: { selected: ["福利", "羊毛"], custom: [] },
   } as Record<string, NewsWatch>,
+  newsColumnsByUser: {} as Record<string, NewsColumnKey[]>,
   newsSettings: {
     enabledSources: new Set(DEMO_NEWS_SOURCES.map((s) => s.id)),
     minQuality: 3,
@@ -83,7 +100,50 @@ function parseWatchInput(raw: unknown): NewsWatch {
   return { selected: clean(obj.selected), custom: clean(obj.custom) };
 }
 
-function demoNewsFeed(): NewsFeedResponse {
+function demoAvailableCategories(): NewsCategoryOption[] {
+  const blocked = new Set(state.newsSettings.blockCategories.map((c) => normalizeCategoryKey(c)));
+  const seen = new Set<string>();
+  const out: NewsCategoryOption[] = [];
+  for (const group of DEMO_NEWS_RADAR.groups) {
+    for (const cat of group.cats ?? group.categories ?? []) {
+      const key = normalizeCategoryKey(cat.key);
+      if (!key || EXCLUDED_FINE_CATEGORIES.has(key) || blocked.has(key) || seen.has(key)) continue;
+      seen.add(key);
+      out.push({ key, label: cat.label || key });
+    }
+  }
+  return out;
+}
+
+function demoColumnsForUser(userName: string): NewsColumnKey[] {
+  const categories = demoAvailableCategories();
+  const allowed = new Set(categories.map((c) => c.key));
+  return resolveNewsColumns(state.newsColumnsByUser[userName], allowed);
+}
+
+function parseColumnsInput(raw: unknown): NewsColumnKey[] {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new ApiError(400, "INVALID_NEWS_COLUMNS", "自选栏目格式不正确。");
+  }
+  const obj = raw as Record<string, unknown>;
+  if (Object.keys(obj).length !== 1 || !Array.isArray(obj.columns) || obj.columns.length !== DEFAULT_NEWS_COLUMNS.length) {
+    throw new ApiError(400, "INVALID_NEWS_COLUMNS", "自选栏目格式不正确。");
+  }
+  const valid = new Set<string>([
+    ...DEFAULT_NEWS_COLUMNS,
+    ...demoAvailableCategories().map((c) => `${FINE_COLUMN_PREFIX}${c.key}`),
+  ]);
+  const seen = new Set<string>();
+  for (const entry of obj.columns) {
+    if (typeof entry !== "string" || !valid.has(entry) || seen.has(entry)) {
+      throw new ApiError(400, "INVALID_NEWS_COLUMNS", "自选栏目格式不正确。");
+    }
+    seen.add(entry);
+  }
+  return Array.from(seen) as NewsColumnKey[];
+}
+
+function demoNewsFeed(session: NonNullable<typeof state.session>): NewsFeedResponse {
   const now = Date.now();
   if (state.newsFetchCount > 0 && state.newsBatch < 3) {
     state.newsBatch++;
@@ -120,6 +180,7 @@ function demoNewsFeed(): NewsFeedResponse {
     items.push({
       id: record.id,
       section: record.section,
+      category: normalizeCategoryKey(record.category),
       title: record.title,
       note: record.note,
       summary: record.summary,
@@ -136,23 +197,31 @@ function demoNewsFeed(): NewsFeedResponse {
   items.sort((a, b) => Date.parse(b.publishedAt || "") - Date.parse(a.publishedAt || ""));
   const itemIds = new Set(items.map((i) => String(i.id)));
   const focus = DEMO_NEWS_FOCUS.filter((id) => itemIds.has(String(id)));
+  const categories = demoAvailableCategories();
+  const columns = demoColumnsForUser(session.user.name);
   return {
     updatedAt: new Date(now).toISOString(),
     stale: false,
     nextSyncAt: new Date(now + 30_000).toISOString(),
-    radarUrl: DEMO_NEWS_RADAR_URL,
+    ...(session.role === "admin" ? { radarUrl: DEMO_NEWS_RADAR_URL, radar: DEMO_NEWS_RADAR } : {}),
+    columns,
+    categories,
     focus,
     items,
-    radar: DEMO_NEWS_RADAR,
   };
 }
 
-function demoNewsList(searchParams: URLSearchParams): NewsListResponse {
-  const validSections = new Set<NewsSectionKey>(["free", "deal", "open", "dev", "x", "news"]);
-  const section = searchParams.get("section") as NewsSectionKey | null;
-  if (!section || !validSections.has(section)) {
+function demoNewsList(session: NonNullable<typeof state.session>, searchParams: URLSearchParams): NewsListResponse {
+  const categories = demoAvailableCategories();
+  const validColumns = new Set<string>([
+    ...DEFAULT_NEWS_COLUMNS,
+    ...categories.map((c) => `${FINE_COLUMN_PREFIX}${c.key}`),
+  ]);
+  const section = searchParams.get("section") as NewsColumnKey | null;
+  if (!section || !validColumns.has(section)) {
     throw new ApiError(400, "INVALID_NEWS_SECTION", "资讯栏目无效。");
   }
+  const activeColumns = demoColumnsForUser(session.user.name);
   const rawLimit = searchParams.get("limit");
   const limit = rawLimit ? Math.min(100, Math.max(1, Number(rawLimit) || 50)) : 50;
   const before = searchParams.get("before");
@@ -165,11 +234,12 @@ function demoNewsList(searchParams: URLSearchParams): NewsListResponse {
   const all: Array<{ item: NewsItem; publishedMs: number; numericId: number }> = [];
 
   for (const record of DEMO_NEWS_ITEMS) {
-    if (record.section !== section) continue;
+    const category = normalizeCategoryKey(record.category);
+    if (!belongsToColumn({ section: record.section, category }, section, activeColumns)) continue;
     if (record.batch > state.newsBatch) continue;
     if (!enabledSources.has(record.sourceId)) continue;
     if (record.section !== "x" && record.quality < minQuality) continue;
-    if (blockedCats.has(record.category.toLowerCase())) continue;
+    if (blockedCats.has(category)) continue;
     if (loweredWords.length) {
       const hay = `${record.title} ${record.note} ${record.summary}`.toLowerCase();
       if (loweredWords.some((w) => hay.includes(w))) continue;
@@ -190,6 +260,7 @@ function demoNewsList(searchParams: URLSearchParams): NewsListResponse {
       item: {
         id: record.id,
         section: record.section,
+        category,
         title: record.title,
         note: record.note,
         summary: record.summary,
@@ -288,15 +359,25 @@ export async function handleDemoRequest(method: HttpMethod, path: string, body: 
     case "GET /navigation": return navigation();
     case "GET /site-config": return { ...state.siteConfig };
     case "GET /news": {
-      requireAuth();
-      return demoNewsFeed();
+      const session = requireAuth();
+      return demoNewsFeed(session);
     }
     case "GET /news/list": {
-      requireAuth();
-      return demoNewsList(parsedUrl.searchParams);
+      const session = requireAuth();
+      return demoNewsList(session, parsedUrl.searchParams);
+    }
+    case "GET /news/columns": {
+      const session = requireAuth();
+      return { columns: demoColumnsForUser(session.user.name) };
+    }
+    case "PUT /news/columns": {
+      const session = requireAuth();
+      const parsed = parseColumnsInput(body);
+      state.newsColumnsByUser[session.user.name] = parsed;
+      return { columns: [...parsed] };
     }
     case "GET /news/radar": {
-      requireAuth();
+      requireAdmin();
       return {
         total: DEMO_NEWS_RADAR.total,
         updatedAt: new Date().toISOString(),

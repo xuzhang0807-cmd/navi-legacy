@@ -31,6 +31,30 @@ function readError(status: number, body: unknown): ApiError {
   return new ApiError(status, `HTTP_${status}`, "");
 }
 
+declare global {
+  interface Window {
+    __naviPreload?: Record<string, Promise<Response>>;
+  }
+}
+
+function takePreloadedResponse(path: string): Promise<Response> | null {
+  if (DEMO_MODE || typeof window === "undefined") return null;
+  const map = window.__naviPreload;
+  if (!map || !Object.hasOwn(map, path)) return null;
+  const pending = map[path];
+  delete map[path];
+  return pending;
+}
+
+export function discardPreloadedRequests(paths: readonly string[]): void {
+  if (typeof window === "undefined") return;
+  const map = window.__naviPreload;
+  if (!map) return;
+  for (const path of paths) {
+    if (Object.hasOwn(map, path)) delete map[path];
+  }
+}
+
 export async function request<T>(method: HttpMethod, path: string, body?: unknown): Promise<T> {
   if (DEMO_MODE) {
     const { handleDemoRequest } = await import("@/demo/server");
@@ -38,13 +62,14 @@ export async function request<T>(method: HttpMethod, path: string, body?: unknow
   }
   let response: Response;
   try {
-    response = await fetch(`/api/v1${path}`, {
+    const preloaded = method === "GET" && body === undefined ? takePreloadedResponse(path) : null;
+    response = await (preloaded ?? fetch(`/api/v1${path}`, {
       method,
       credentials: "same-origin",
       cache: "no-store",
       headers: body === undefined ? { Accept: "application/json" } : { Accept: "application/json", "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
-    });
+    }));
   } catch {
     throw new ApiError(0, "NETWORK_ERROR", "网络连接失败，请检查网络后重试。");
   }

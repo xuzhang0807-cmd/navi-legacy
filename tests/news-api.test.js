@@ -46,7 +46,14 @@ async function newsApp(t, options = {}) {
     }
     if (url.pathname === '/api/taxonomy') {
       return Response.json({
-        categories: [{ key: 'ai', label: 'AI 额度' }, { key: 'trade', label: '二手与交易' }],
+        categories: [
+          { key: 'ai', label: 'AI 额度' },
+          { key: 'finance', label: '经济/商业' },
+          { key: 'tech', label: '科技动态' },
+          { key: 'trade', label: '二手与交易' },
+          { key: 'other', label: '其它' },
+          { key: 'noise', label: '噪音' },
+        ],
         groups: [{ key: 'freebie', label: '福利与交易', categories: ['ai', 'trade'] }],
       });
     }
@@ -84,7 +91,8 @@ test('news pulls only overlapping items, retires reclassified or withdrawn entri
   await app.login();
   const daily = async () => (await app.api(apiPath, { authenticated: true })).data;
   assert.deepEqual(await daily(), {
-    updatedAt: null, stale: true, nextSyncAt: null, radarUrl: 'https://radar.example.test/board', focus: [], items: [],
+    updatedAt: null, stale: true, nextSyncAt: null, radarUrl: 'https://radar.example.test/board',
+    columns: ['free', 'deal', 'open', 'dev', 'x', 'news'], categories: [], focus: [], items: [],
   });
   assert.equal(await app.newsSync.sync(), true);
   assert.deepEqual(radar.calls.find(call => call.path === '/api/items').query.toString(),
@@ -353,7 +361,7 @@ test('news authorization, stable account-scoped watches, settings validation and
       item(4, epoch - minute, { source_id: 'optional', ai_quality: null }),
       item(5, epoch - minute, { source_id: 'optional', ai_quality: 3 })],
   });
-  for (const suffix of ['', '/list?section=free', '/radar', '/watch', '/settings']) {
+  for (const suffix of ['', '/list?section=free', '/radar', '/watch', '/columns', '/settings']) {
     expectError(await app.api(apiPath + suffix), 401, 'UNAUTHENTICATED');
   }
   assert.equal((await app.api('/news')).response.status, 200);
@@ -405,9 +413,12 @@ test('news authorization, stable account-scoped watches, settings validation and
 test('unconfigured news returns NEWS_UNAVAILABLE for signed-in users and rejects unsafe URL configuration', async t => {
   const app = await navi(t);
   await app.login();
-  for (const suffix of ['', '/list?section=free', '/radar', '/watch', '/settings']) {
+  for (const suffix of ['', '/list?section=free', '/radar', '/watch', '/columns', '/settings']) {
     expectError(await app.api(apiPath + suffix, { authenticated: true }), 503, 'NEWS_UNAVAILABLE');
   }
+  expectError(await app.api(`${apiPath}/columns`, {
+    method: 'PUT', body: { columns: ['free', 'deal', 'open', 'dev', 'x', 'news'] }, authenticated: true,
+  }), 503, 'NEWS_UNAVAILABLE');
   expectError(await app.api(`${apiPath}/watch`, {
     method: 'PUT', body: { selected: [], custom: [] }, authenticated: true,
   }), 503, 'NEWS_UNAVAILABLE');
@@ -489,4 +500,168 @@ test('radar overview includes uncounted categories and caches the 24-hour result
   freshRadar.intercept = () => new Response(null, { status: 503 });
   await fresh.login();
   expectError(await fresh.api(`${apiPath}/radar`, { authenticated: true }), 503, 'NEWS_UNAVAILABLE');
+});
+
+test('non-admin members never receive radarUrl and receive 403 on /news/radar while admins get both', async t => {
+  const { app } = await newsApp(t, {
+    env: {
+      BLOG_OAUTH_ISSUER: 'https://blog.example.test',
+      BLOG_OAUTH_CLIENT_ID: 'fixture-client',
+      BLOG_OAUTH_CLIENT_SECRET: 'fixture-blog-client-secret-longer-than-32',
+    },
+    items: [item(1, epoch - minute, { category: 'ai', kind: 'freebie' })],
+  });
+  assert.equal(await app.newsSync.sync(), true);
+
+  const memberHeaders = blogSession(app.database, 'member-no-radar', '普通成员');
+  const memberDaily = await app.api(apiPath, { headers: memberHeaders });
+  assert.equal(memberDaily.response.status, 200);
+  assert.equal(Object.hasOwn(memberDaily.data, 'radarUrl'), false);
+  assert.equal(memberDaily.data.radarUrl, undefined);
+  assert.equal(memberDaily.data.items[0].category, 'ai');
+  expectError(await app.api(`${apiPath}/radar`, { headers: memberHeaders }), 403, 'FORBIDDEN');
+
+  await app.login();
+  const adminDaily = await app.api(apiPath, { authenticated: true });
+  assert.equal(adminDaily.response.status, 200);
+  assert.equal(adminDaily.data.radarUrl, 'https://radar.example.test/board');
+  const adminRadar = await app.api(`${apiPath}/radar`, { authenticated: true });
+  assert.equal(adminRadar.response.status, 200);
+  assert.equal(adminRadar.data.total, 21);
+});
+
+test('per-account custom 6 columns validate inputs, isolate accounts, backfill blocked categories, and align list total/pagination with deduplication', async t => {
+  const { app } = await newsApp(t, {
+    env: {
+      BLOG_OAUTH_ISSUER: 'https://blog.example.test',
+      BLOG_OAUTH_CLIENT_ID: 'fixture-client',
+      BLOG_OAUTH_CLIENT_SECRET: 'fixture-blog-client-secret-longer-than-32',
+    },
+    items: [
+      item(1, epoch - 10 * minute, { category: 'finance', kind: 'info' }),
+      item(2, epoch - 20 * minute, { category: 'finance', kind: 'freebie' }),
+      item(3, epoch - 30 * minute, { category: 'tech', kind: 'info' }),
+      item(4, epoch - 40 * minute, { category: 'news', kind: 'info' }),
+      item(5, epoch - 50 * minute, { category: 'ai', kind: 'freebie' }),
+      item(6, epoch - 60 * minute, { source_id: 'rss-x-example', category: 'finance', ai_quality: null, title: '一条关于财经的 X 平台动态消息' }),
+      item(7, epoch - 2 * day + hour, { category: 'finance', kind: 'info' }),
+      item(8, epoch - 2 * day + 2 * hour, { category: 'news', kind: 'info' }),
+      item(9, epoch - 2 * day + 3 * hour, { category: 'ai', kind: 'freebie' }),
+    ],
+  });
+  assert.equal(await app.newsSync.sync(), true);
+
+  const userA = blogSession(app.database, 'user-cols-a', '小林');
+  const userADevice2 = blogSession(app.database, 'user-cols-a', '小林改名');
+  const userB = blogSession(app.database, 'user-cols-b', '小王');
+
+  // Available categories exclude blocked (trade), other, and noise
+  const initialDailyA = await app.api(apiPath, { headers: userA });
+  assert.deepEqual(initialDailyA.data.columns, ['free', 'deal', 'open', 'dev', 'x', 'news']);
+  assert.deepEqual(initialDailyA.data.categories, [
+    { key: 'ai', label: 'AI 额度' },
+    { key: 'finance', label: '经济/商业' },
+    { key: 'tech', label: '科技动态' },
+  ]);
+  assert.equal(initialDailyA.data.items.find(row => row.id === 1).category, 'finance');
+
+  // Invalid column saves return 400 INVALID_NEWS_COLUMNS
+  const putCols = (body, headers = userA) => app.api(`${apiPath}/columns`, { method: 'PUT', body, headers });
+  for (const invalid of [
+    null,
+    {},
+    { columns: ['free', 'deal', 'open', 'dev', 'x'] }, // only 5
+    { columns: ['free', 'deal', 'open', 'dev', 'x', 'news', 'c-ai'] }, // 7
+    { columns: ['free', 'free', 'open', 'dev', 'x', 'news'] }, // duplicate
+    { columns: ['c-trade', 'deal', 'open', 'dev', 'x', 'news'] }, // admin-blocked
+    { columns: ['c-other', 'deal', 'open', 'dev', 'x', 'news'] }, // excluded other
+    { columns: ['c-noise', 'deal', 'open', 'dev', 'x', 'news'] }, // excluded noise
+    { columns: ['c-unknown', 'deal', 'open', 'dev', 'x', 'news'] }, // unknown
+    { columns: ['free', 'deal', 'open', 'dev', 'x', 123] }, // wrong type
+    { columns: ['free', 'deal', 'open', 'dev', 'x', 'news'], extra: true }, // unexpected field
+  ]) {
+    expectError(await putCols(invalid), 400, 'INVALID_NEWS_COLUMNS');
+  }
+  expectError(await putCols({ columns: ['free', 'deal', 'open', 'dev', 'x', 'news'] }, { ...userA, Origin: 'https://evil.example' }), 403, 'ORIGIN_FORBIDDEN');
+
+  // Save custom 6 columns for userA (c-finance and c-ai promoted to standalone columns)
+  const customA = ['news', 'c-finance', 'c-ai', 'dev', 'x', 'free'];
+  const savedA = await putCols({ columns: customA });
+  assert.equal(savedA.response.status, 200);
+  assert.deepEqual(savedA.data, { columns: customA });
+
+  // Same account on another device gets the same columns; userB still has defaults
+  assert.deepEqual((await app.api(`${apiPath}/columns`, { headers: userADevice2 })).data, { columns: customA });
+  assert.deepEqual((await app.api(`${apiPath}/columns`, { headers: userB })).data, { columns: ['free', 'deal', 'open', 'dev', 'x', 'news'] });
+
+  // List pagination & total for userA obey deduplication rules:
+  // - c-finance gets items 1, 2, 7 (NOT X item 6!)
+  // - x gets item 6
+  // - news excludes finance items 1 and 7, leaving tech (3) + news (4, 8)
+  // - free excludes finance (2) and ai (5, 9), leaving []
+  const listA = params => app.api(`${apiPath}/list?${new URLSearchParams(params)}`, { headers: userA });
+  const listB = params => app.api(`${apiPath}/list?${new URLSearchParams(params)}`, { headers: userB });
+
+  const finPage1 = await listA({ section: 'c-finance', limit: '2' });
+  assert.equal(finPage1.response.status, 200);
+  assert.equal(finPage1.data.total, 3);
+  assert.deepEqual(finPage1.data.items.map(r => r.id), [1, 2]);
+  assert.ok(finPage1.data.next);
+  const finPage2 = await listA({ section: 'c-finance', limit: '2', before: finPage1.data.next });
+  assert.equal(finPage2.data.total, 3);
+  assert.deepEqual(finPage2.data.items.map(r => r.id), [7]);
+  assert.equal(finPage2.data.next, null);
+
+  // X item stays strictly in x
+  const xListA = await listA({ section: 'x' });
+  assert.equal(xListA.data.total, 1);
+  assert.deepEqual(xListA.data.items.map(r => r.id), [6]);
+
+  // userA's news column excludes c-finance (1, 7) and paginates consistently with total = 3 (items 3, 4, 8)
+  const newsA1 = await listA({ section: 'news', limit: '2' });
+  assert.equal(newsA1.data.total, 3);
+  assert.deepEqual(newsA1.data.items.map(r => r.id), [3, 4]);
+  const newsA2 = await listA({ section: 'news', limit: '2', before: newsA1.data.next });
+  assert.equal(newsA2.data.total, 3);
+  assert.deepEqual(newsA2.data.items.map(r => r.id), [8]);
+  assert.equal(newsA2.data.next, null);
+
+  // userA's free column excludes c-finance (2) and c-ai (5, 9) -> total = 0
+  assert.deepEqual((await listA({ section: 'free' })).data, { items: [], next: null, total: 0 });
+
+  // userB has default columns, so userB's news STILL includes finance items (1, 3, 4, 8, 7) and free includes (2, 5, 9)
+  const newsB = await listB({ section: 'news' });
+  assert.equal(newsB.data.total, 5);
+  assert.deepEqual(newsB.data.items.map(r => r.id), [1, 3, 4, 8, 7]);
+  const freeB = await listB({ section: 'free' });
+  assert.equal(freeB.data.total, 3);
+  assert.deepEqual(freeB.data.items.map(r => r.id), [2, 5, 9]);
+
+  // Invalid / blocked fine category on /news/list returns 400 INVALID_NEWS_SECTION
+  for (const bad of ['c-trade', 'c-other', 'c-noise', 'c-nope']) {
+    expectError(await listA({ section: bad }), 400, 'INVALID_NEWS_SECTION');
+  }
+
+  // Persistence across server restart & backfill when admin blocks 'finance'
+  const reopened = await app.reopen();
+  assert.deepEqual((await reopened.api(`${apiPath}/columns`, { headers: userA })).data, { columns: customA });
+  await reopened.login();
+  const currentSettings = (await reopened.api(`${apiPath}/settings`, { authenticated: true })).data;
+  await reopened.api(`${apiPath}/settings`, {
+    method: 'PUT',
+    authenticated: true,
+    body: {
+      enabledSources: currentSettings.sources.filter(s => s.enabled).map(s => s.id),
+      minQuality: currentSettings.minQuality,
+      blockWords: currentSettings.blockWords,
+      blockCategories: ['trade', 'carpool', 'finance'],
+    },
+  });
+  // 'c-finance' in slot 1 is now invalid -> backfilled with first unused default ('deal')!
+  const backfilled = (await reopened.api(`${apiPath}/columns`, { headers: userA })).data.columns;
+  assert.deepEqual(backfilled, ['news', 'deal', 'c-ai', 'dev', 'x', 'free']);
+  assert.equal(new Set(backfilled).size, 6);
+  const dailyAfterBlock = (await reopened.api(apiPath, { headers: userA })).data;
+  assert.deepEqual(dailyAfterBlock.columns, backfilled);
+  assert.ok(!dailyAfterBlock.categories.some(c => c.key === 'finance'));
 });

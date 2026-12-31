@@ -38,7 +38,7 @@ test('versioned SQLite migrations preserve the original rows and import only the
   let database = openDatabase(copy, { legacyOwner: 'owner' });
   try {
     assert.deepEqual(contents(database), data);
-    assert.deepEqual(database.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map(row => row.version), [1, 2, 3, 4, 5, 6]);
+    assert.deepEqual(database.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map(row => row.version), [1, 2, 3, 4, 5, 6, 7]);
     assert.deepEqual({ ...database.prepare('SELECT * FROM owner_favorites').get() }, { site_id: 21, created_at: '2025-01-01' });
     assert.deepEqual(database.prepare('PRAGMA foreign_key_check').all(), []);
     assert.equal(database.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
@@ -152,12 +152,16 @@ test('upgrading a copy of a v4 SQLite database adds blog_pairing without modifyi
   const app = await navi(t, { databasePath: copy });
   assert.deepEqual(
     app.database.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map(row => row.version),
-    [1, 2, 3, 4, 5, 6],
+    [1, 2, 3, 4, 5, 6, 7],
   );
   assert.deepEqual(snapshot(app.database), expectedData);
   assert.equal(
     app.database.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'blog_pairing'").get()?.name,
     'blog_pairing',
+  );
+  assert.equal(
+    app.database.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'news_columns'").get()?.name,
+    'news_columns',
   );
   assert.deepEqual(app.database.prepare('PRAGMA foreign_key_check').all(), []);
   assert.equal(app.database.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');

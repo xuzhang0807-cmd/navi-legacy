@@ -1,11 +1,21 @@
 /*
- * 资讯日报纯逻辑层：分栏、标题清洗、关注词匹配与校验、焦点/到货识别、网点图映射与时间格式。
+ * 资讯日报纯逻辑层：分栏与自选六栏去重/对调/补齐、标题清洗、关注词匹配与校验、焦点/到货识别、网点图映射与时间格式。
  * 不依赖 React 或路径别名，tests/daily-news-ui.test.js 可直接导入。
  */
 import type { Locale } from "../../shared/i18n/locale.ts";
-import type { NewsArtKey, NewsItem, NewsRadarGroup, NewsSectionKey, NewsWatch } from "./types.ts";
+import type {
+  NewsArtKey,
+  NewsCategoryOption,
+  NewsColumnKey,
+  NewsFineColumnKey,
+  NewsItem,
+  NewsRadarGroup,
+  NewsSectionKey,
+  NewsWatch,
+} from "./types.ts";
 
 export type NormalizedNewsItem = NewsItem & {
+  category: string;
   key: string;
   at: number;
   text: string;
@@ -27,6 +37,12 @@ export const NEWS_SECTIONS: readonly SectionMeta[] = [
   { key: "x" },
   { key: "news" },
 ];
+
+export const DEFAULT_NEWS_COLUMNS: readonly NewsSectionKey[] = ["free", "deal", "open", "dev", "x", "news"];
+
+export const FINE_COLUMN_PREFIX = "c-";
+
+export const EXCLUDED_FINE_CATEGORIES: ReadonlySet<string> = new Set(["noise", "other"]);
 
 export const PRESET_WATCH_WORDS = [
   "最新",
@@ -52,6 +68,7 @@ export const REFRESH_INTERVAL_MS = 5 * 60_000;
 export const NEW_BADGE_MS = 10 * 60_000;
 export const HOUR_MS = 60 * 60_000;
 export const ARRIVED_HIGHLIGHT_MS = 9000;
+export const SWAP_HIGHLIGHT_MS = 1600;
 export const MANUAL_HOLD_MS = 12000;
 
 export const KNOWN_BLOCK_CATEGORIES = [
@@ -137,7 +154,200 @@ export const DEFAULT_RADAR_GROUPS: readonly NewsRadarGroup[] = [
   },
 ];
 
-const SECTION_SET = new Set<string>(NEWS_SECTIONS.map((s) => s.key));
+const SECTION_SET = new Set<string>(DEFAULT_NEWS_COLUMNS);
+
+export function normalizeCategoryKey(raw: string | null | undefined): string {
+  return String(raw ?? "").normalize("NFKC").toLowerCase().trim();
+}
+
+export function isBaseSectionKey(key: string): key is NewsSectionKey {
+  return SECTION_SET.has(key);
+}
+
+export function isFineColumnKey(key: string): key is NewsFineColumnKey {
+  return key.startsWith(FINE_COLUMN_PREFIX) && key.length > FINE_COLUMN_PREFIX.length;
+}
+
+export function fineCategoryKey(key: NewsColumnKey): string | null {
+  return isFineColumnKey(key) ? key.slice(FINE_COLUMN_PREFIX.length) : null;
+}
+
+export function fineColumnKey(categoryKey: string): NewsFineColumnKey {
+  return `${FINE_COLUMN_PREFIX}${normalizeCategoryKey(categoryKey)}`;
+}
+
+export function normalizeCategoryOptions(
+  raw: readonly NewsCategoryOption[] | null | undefined,
+): NewsCategoryOption[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: NewsCategoryOption[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry.key !== "string") continue;
+    const key = normalizeCategoryKey(entry.key);
+    if (!key || EXCLUDED_FINE_CATEGORIES.has(key) || seen.has(key)) continue;
+    seen.add(key);
+    const label = typeof entry.label === "string" && entry.label.trim() ? entry.label.trim() : key;
+    out.push({ key, label });
+  }
+  return out;
+}
+
+/**
+ * 解析并补齐当前账号的六栏配置：
+ * - 保留仍在允许集合中的不重复项在其原位置；
+ * - 缺失、重复或已失效（如被站长屏蔽）的槽位按默认栏目顺序补齐；
+ * - 始终返回恰好 6 个不重复的有效栏位键。
+ */
+export function resolveNewsColumns(
+  saved: readonly string[] | null | undefined,
+  allowedFineKeys: ReadonlySet<string>,
+): NewsColumnKey[] {
+  const valid = new Set<string>(DEFAULT_NEWS_COLUMNS);
+  for (const key of allowedFineKeys) {
+    const norm = normalizeCategoryKey(key);
+    if (norm && !EXCLUDED_FINE_CATEGORIES.has(norm)) {
+      valid.add(`${FINE_COLUMN_PREFIX}${norm}`);
+    }
+  }
+  if (!Array.isArray(saved)) return [...DEFAULT_NEWS_COLUMNS];
+  const slots: Array<NewsColumnKey | null> = new Array(DEFAULT_NEWS_COLUMNS.length).fill(null);
+  const used = new Set<string>();
+  for (let i = 0; i < DEFAULT_NEWS_COLUMNS.length; i++) {
+    const candidate = saved[i];
+    if (typeof candidate === "string" && valid.has(candidate) && !used.has(candidate)) {
+      slots[i] = candidate as NewsColumnKey;
+      used.add(candidate);
+    }
+  }
+  const fallback = DEFAULT_NEWS_COLUMNS.filter((key) => !used.has(key));
+  let nextFallback = 0;
+  for (let i = 0; i < slots.length; i++) {
+    if (slots[i] === null) slots[i] = fallback[nextFallback++];
+  }
+  return slots as NewsColumnKey[];
+}
+
+/** 切换某栏类别；若目标类别已在其它栏，则两栏对调。 */
+export function chooseColumnSlot(
+  current: readonly NewsColumnKey[],
+  slotIndex: number,
+  targetKey: NewsColumnKey,
+): NewsColumnKey[] {
+  if (slotIndex < 0 || slotIndex >= current.length || current[slotIndex] === targetKey) {
+    return [...current];
+  }
+  const next = [...current];
+  const otherIndex = next.indexOf(targetKey);
+  if (otherIndex >= 0) {
+    next[otherIndex] = next[slotIndex];
+  }
+  next[slotIndex] = targetKey;
+  return next;
+}
+
+/**
+ * 判断条目是否归属指定栏位：
+ * - 细类单独成栏时，收录该细类的所有非 X 条目，且这些条目不再出现在大栏中；
+ * - X 条目只属于 X 动态（x），绝不落入任何细类栏；
+ * - 同一条在当前 6 栏中至多出现一次。
+ */
+export function belongsToColumn(
+  item: Pick<NormalizedNewsItem, "section" | "category">,
+  columnKey: NewsColumnKey,
+  activeColumns: readonly NewsColumnKey[],
+): boolean {
+  if (isFineColumnKey(columnKey)) {
+    const cat = columnKey.slice(FINE_COLUMN_PREFIX.length);
+    return item.section !== "x" && item.category === cat;
+  }
+  if (columnKey === "x") return item.section === "x";
+  if (item.section !== columnKey) return false;
+  for (const active of activeColumns) {
+    if (isFineColumnKey(active) && active.slice(FINE_COLUMN_PREFIX.length) === item.category) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** 返回条目在当前 6 栏中的归属栏；若不在当前 6 栏中，回退到其原始大栏。 */
+export function ownerColumnOf(
+  item: Pick<NormalizedNewsItem, "section" | "category">,
+  activeColumns: readonly NewsColumnKey[],
+): NewsColumnKey {
+  for (const col of activeColumns) {
+    if (belongsToColumn(item, col, activeColumns)) return col;
+  }
+  return item.section;
+}
+
+/** 计算选择面板中每个类别在近 24 小时内的条目数。 */
+export function countItemsForOption(
+  items: readonly Pick<NormalizedNewsItem, "section" | "category">[],
+  optionKey: NewsColumnKey,
+): number {
+  if (isFineColumnKey(optionKey)) {
+    const cat = optionKey.slice(FINE_COLUMN_PREFIX.length);
+    let count = 0;
+    for (const item of items) {
+      if (item.section !== "x" && item.category === cat) count++;
+    }
+    return count;
+  }
+  let count = 0;
+  for (const item of items) {
+    if (item.section === optionKey) count++;
+  }
+  return count;
+}
+
+export function isDefaultColumns(columns: readonly NewsColumnKey[]): boolean {
+  return (
+    columns.length === DEFAULT_NEWS_COLUMNS.length
+    && DEFAULT_NEWS_COLUMNS.every((key, i) => columns[i] === key)
+  );
+}
+
+/** 拆解中文竖排栏头标签，支持 ASCII 前缀合字（如 AI、VPS）和较长标签分级缩小。 */
+export function formatZhVerticalStrip(label: string): {
+  lead?: string;
+  rest: string;
+  splitParts?: [string, string];
+  sizeClass: "" | "is-long" | "is-xlong";
+} {
+  const trimmed = label.trim();
+  const asciiLead = /^([A-Z]{2,3})[\s/]+(.+)$/.exec(trimmed) ?? /^([A-Z]{2,3})([\u4e00-\u9fff].+)$/.exec(trimmed);
+  if (asciiLead) {
+    const lead = asciiLead[1];
+    const rest = asciiLead[2].trim();
+    const units = 1 + [...rest].length;
+    return {
+      lead,
+      rest,
+      sizeClass: units >= 5 ? "is-xlong" : units >= 4 ? "is-long" : "",
+    };
+  }
+  if (trimmed.includes("/")) {
+    const [a, ...b] = trimmed.split("/");
+    const head = a.trim();
+    const tail = b.join("/").trim();
+    if (head && tail) {
+      const units = [...head].length + [...tail].length;
+      return {
+        rest: trimmed,
+        splitParts: [head, tail],
+        sizeClass: units >= 4 ? "is-xlong" : "is-long",
+      };
+    }
+  }
+  const compact = trimmed.replace(/\s+/g, "");
+  const chars = [...compact].length;
+  return {
+    rest: compact,
+    sizeClass: chars >= 5 ? "is-xlong" : chars >= 4 ? "is-long" : "",
+  };
+}
 
 export function safeHttpUrl(value: string | null | undefined): string | null {
   if (!value) return null;
@@ -190,6 +400,7 @@ export function normalizeNewsItems(items: readonly NewsItem[]): NormalizedNewsIt
     if (!item || !SECTION_SET.has(item.section)) continue;
     out.push({
       ...item,
+      category: normalizeCategoryKey(item.category),
       note: (item.note || "").trim(),
       summary: (item.summary || "").trim(),
       key: String(item.id),
@@ -354,16 +565,29 @@ export function selectFocusItems(
 export function detectArrivedItems(
   prevIds: ReadonlySet<string>,
   nextItems: readonly NormalizedNewsItem[],
-): { arrivedIds: Set<string>; arrivedSections: Set<NewsSectionKey>; count: number } {
+  activeColumns: readonly NewsColumnKey[] = DEFAULT_NEWS_COLUMNS,
+): {
+  arrivedIds: Set<string>;
+  arrivedSections: Set<NewsSectionKey>;
+  arrivedColumns: Set<NewsColumnKey>;
+  count: number;
+} {
   const arrivedIds = new Set<string>();
   const arrivedSections = new Set<NewsSectionKey>();
+  const arrivedColumns = new Set<NewsColumnKey>();
   for (const item of nextItems) {
     if (!prevIds.has(item.key)) {
       arrivedIds.add(item.key);
       arrivedSections.add(item.section);
+      for (const col of activeColumns) {
+        if (belongsToColumn(item, col, activeColumns)) {
+          arrivedColumns.add(col);
+          break;
+        }
+      }
     }
   }
-  return { arrivedIds, arrivedSections, count: arrivedIds.size };
+  return { arrivedIds, arrivedSections, arrivedColumns, count: arrivedIds.size };
 }
 
 const ART_RULES: ReadonlyArray<[RegExp, NewsArtKey]> = [

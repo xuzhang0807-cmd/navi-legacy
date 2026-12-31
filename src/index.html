@@ -20,10 +20,27 @@
           || JSON.parse(localStorage.getItem("navi.site-config") || "{}").defaultTheme;
         if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
       } catch (error) {}
+      try {
+        /*__NAVI_DEMO_FLAG__*/
+        if (!window.__NAVI_DEMO__ && /^\/news\/?$/i.test(location.pathname)) {
+          var opts = { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } };
+          var boot = function (p) {
+            var req = fetch("/api/v1" + p, opts);
+            req.catch(function () {});
+            return req;
+          };
+          window.__naviPreload = {
+            "/session": boot("/session"),
+            "/news": boot("/news"),
+            "/news/watch": boot("/news/watch"),
+          };
+        }
+      } catch (error) {}
     </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Noto+Serif+SC:wght@600;700&display=optional" />
+    <link rel="stylesheet" media="print" data-async-fonts href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Noto+Serif+SC:wght@600;700&display=optional" />
+    <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Noto+Serif+SC:wght@600;700&display=optional" /></noscript>
   </head>
   <body>
     <div id="root"></div>

@@ -59,11 +59,13 @@ test("a lifted card is solid: opaque background, and never dimmed by hovering a 
   for (const [selector] of dim) assert.match(selector, /:not\([^)]*\[data-launch\]/, selector);
 });
 
-test("no idle animation loops except the loading skeleton and news heartbeat, and the wallpaper never animates filters", async () => {
-  const allowedInfinite = new Set([".nav-skeleton-card", ".news-beat", ".news-beat .waves"]);
+test("no idle animation loops except loading skeletons, no heartbeat loop remains, and the wallpaper never animates filters", async () => {
+  const allowedInfinite = new Set([".nav-skeleton-card", ".news-skeleton-bar"]);
   const files = (await readdir(src, { recursive: true })).filter((name) => name.endsWith(".css"));
   for (const file of files) {
-    for (const [selector, body] of rules(await read(file))) {
+    const css = await read(file);
+    assert.doesNotMatch(css, /\.news-beat\b|@keyframes\s+news-(?:beat|waves)\b/, `${file}: stale heartbeat style`);
+    for (const [selector, body] of rules(css)) {
       if (/\binfinite\b/.test(body)) assert.ok(allowedInfinite.has(selector), `${file}: ${selector}`);
     }
   }

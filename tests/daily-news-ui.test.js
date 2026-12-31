@@ -2,27 +2,42 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile, readdir, stat } from "node:fs/promises";
 import {
+  DEFAULT_NEWS_COLUMNS,
   PRESET_WATCH_WORDS,
   WATCH_MAX_CUSTOM,
   WATCH_MAX_SELECTED,
   addCustomWatchWord,
   assignLeadArts,
+  belongsToColumn,
   buildRadarCategoryUrl,
+  chooseColumnSlot,
   cleanNewsTitle,
+  countItemsForOption,
   detectArrivedItems,
   findItemHits,
   formatCountdown,
   formatMastheadDate,
   formatNewsDue,
   formatNewsSource,
+  formatZhVerticalStrip,
   matchesWatchWord,
   normalizeNewsItems,
   normalizeWatchState,
+  ownerColumnOf,
   parseTokenList,
+  resolveNewsColumns,
   safeHttpUrl,
   selectFocusItems,
   toggleWatchWord,
 } from "../src/features/news/model.ts";
+import {
+  NEWS_CACHE_KEY,
+  NEWS_CACHE_TTL_MS,
+  clearNewsCache,
+  parseNewsCache,
+  readNewsCache,
+  writeNewsCache,
+} from "../src/shared/lib/news-cache.ts";
 
 const NOW = Date.parse("2026-12-31T09:16:00.000Z");
 
@@ -205,12 +220,14 @@ test("focus selection, distinct lead art assignment, arrival detection, and loca
   assert.deepEqual(parseTokenList("代充, 出租\n拼车，代充"), ["代充", "出租", "拼车"]);
 });
 
-test("news page uses self-hosted fonts, live route, Overlay reuse, and zero backdrop blur", async () => {
-  const [fontsCss, routes, overlays, newsCss, ofl] = await Promise.all([
+test("news page uses self-hosted fonts, live route, Overlay reuse, non-blocking Google Fonts, solid hearts, and zero backdrop blur", async () => {
+  const [fontsCss, routes, overlays, board, newsCss, indexHtml, ofl] = await Promise.all([
     readFile(new URL("../src/features/news/fonts.css", import.meta.url), "utf8"),
     readFile(new URL("../src/app/routes.tsx", import.meta.url), "utf8"),
     readFile(new URL("../src/features/news/NewsOverlays.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../src/features/news/NewsBoard.tsx", import.meta.url), "utf8"),
     readFile(new URL("../src/features/news/news.css", import.meta.url), "utf8"),
+    readFile(new URL("../src/index.html", import.meta.url), "utf8"),
     readFile(new URL("../src/public/fonts/OFL-1.1.txt", import.meta.url), "utf8"),
   ]);
 
@@ -218,7 +235,12 @@ test("news page uses self-hosted fonts, live route, Overlay reuse, and zero back
   assert.match(routes, /path:\s*"\/news"[^}]*status:\s*"live"/);
   assert.match(overlays, /from "@\/shared\/ui\/Overlay"/);
   assert.doesNotMatch(overlays, /dangerouslySetInnerHTML/);
+  assert.doesNotMatch(overlays, /BeatHeartIcon|news-beat/);
+  assert.doesNotMatch(board, /BeatHeartIcon|createBeatSvg|news-beat/);
+  assert.doesNotMatch(newsCss, /--news-beat|\.news-beat|@keyframes\s+news-(?:beat|waves)/);
   assert.doesNotMatch(newsCss.replace(/\/\*[\s\S]*?\*\//g, ""), /backdrop-filter/);
+  assert.match(indexHtml, /<link\s+rel="stylesheet"\s+media="print"\s+data-async-fonts\s+href="https:\/\/fonts\.googleapis\.com/);
+  assert.doesNotMatch(indexHtml, /onload=/i);
   assert.match(ofl, /SIL OPEN FONT LICENSE Version 1\.1/);
 
   const fontsDir = new URL("../src/public/fonts/", import.meta.url);
@@ -232,4 +254,125 @@ test("news page uses self-hosted fonts, live route, Overlay reuse, and zero back
   }
   assert.ok(totalBytes > 100_000, "Expected self-hosted font slices");
   assert.ok(totalBytes <= 12 * 1024 * 1024, `Self-hosted fonts exceeded 12 MB: ${totalBytes}`);
+});
+
+test("custom 6 columns enforce deduplication, X exclusivity, swap, backfill, and arrived column routing", () => {
+  const allowed = new Set(["ai", "finance", "tech", "vps"]);
+  assert.deepEqual(resolveNewsColumns(null, allowed), [...DEFAULT_NEWS_COLUMNS]);
+  assert.deepEqual(
+    resolveNewsColumns(["news", "c-finance", "c-blocked", "dev", "x", "news"], allowed),
+    ["news", "c-finance", "free", "dev", "x", "deal"],
+  );
+
+  // Swap when target already occupies another slot; replace when unused
+  const initial = [...DEFAULT_NEWS_COLUMNS];
+  const replaced = chooseColumnSlot(initial, 0, "c-finance");
+  assert.deepEqual(replaced, ["c-finance", "deal", "open", "dev", "x", "news"]);
+  const swapped = chooseColumnSlot(replaced, 0, "news");
+  assert.deepEqual(swapped, ["news", "deal", "open", "dev", "x", "c-finance"]);
+  assert.equal(new Set(swapped).size, 6);
+
+  const customItems = normalizeNewsItems([
+    { ...sampleRaw[0], id: 101, section: "free", category: "ai" },
+    { ...sampleRaw[0], id: 102, section: "free", category: "goods" },
+    { ...sampleRaw[4], id: 103, section: "news", category: "finance" },
+    { ...sampleRaw[4], id: 104, section: "news", category: "news" },
+    { ...sampleRaw[2], id: "x-fin", section: "x", category: "finance" },
+  ]);
+  const cols = ["free", "c-finance", "c-ai", "dev", "x", "news"];
+
+  // Every item appears in at most one column; X stays only in x
+  for (const it of customItems) {
+    const owners = cols.filter((col) => belongsToColumn(it, col, cols));
+    assert.equal(owners.length, 1, `item ${it.key} should match exactly one column, got ${owners.join(",")}`);
+  }
+  assert.equal(ownerColumnOf(customItems.find((i) => i.key === "101"), cols), "c-ai");
+  assert.equal(ownerColumnOf(customItems.find((i) => i.key === "102"), cols), "free");
+  assert.equal(ownerColumnOf(customItems.find((i) => i.key === "103"), cols), "c-finance");
+  assert.equal(ownerColumnOf(customItems.find((i) => i.key === "104"), cols), "news");
+  assert.equal(ownerColumnOf(customItems.find((i) => i.key === "x-fin"), cols), "x");
+
+  assert.equal(countItemsForOption(customItems, "c-finance"), 1);
+  assert.equal(countItemsForOption(customItems, "x"), 1);
+
+  const arrived = detectArrivedItems(new Set(["102", "104"]), customItems, cols);
+  assert.deepEqual([...arrived.arrivedColumns].sort(), ["c-ai", "c-finance", "x"]);
+
+  // Vertical Chinese label formatting handles ASCII leads and slash-separated taxonomy labels
+  assert.deepEqual(formatZhVerticalStrip("AI 额度"), { lead: "AI", rest: "额度", sizeClass: "" });
+  assert.deepEqual(formatZhVerticalStrip("VPS/主机"), { lead: "VPS", rest: "主机", sizeClass: "" });
+  assert.deepEqual(formatZhVerticalStrip("经济/商业"), {
+    rest: "经济/商业",
+    splitParts: ["经济", "商业"],
+    sizeClass: "is-xlong",
+  });
+});
+
+test("account-scoped news cache isolates accounts, enforces 24h TTL, strips radar fields, and degrades safely on broken storage", () => {
+  const map = new Map();
+  const storage = {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => { map.set(k, String(v)); },
+    removeItem: (k) => { map.delete(k); },
+  };
+  const feed = {
+    updatedAt: "2026-12-31T09:00:00.000Z",
+    stale: false,
+    nextSyncAt: "2026-12-31T09:05:00.000Z",
+    radarUrl: "https://radar.secret.example",
+    radar: { total: 99, groups: [] },
+    columns: ["free", "c-finance", "open", "dev", "x", "news"],
+    categories: [{ key: "finance", label: "经济/商业" }],
+    focus: [1],
+    items: [sampleRaw[0]],
+  };
+  const watch = { selected: ["福利"], custom: ["Codex"] };
+
+  // Guest / loading keys are never persisted
+  assert.equal(writeNewsCache("guest::", feed, watch, { storage, now: NOW }), false);
+  assert.equal(writeNewsCache("loading", feed, watch, { storage, now: NOW }), false);
+  assert.equal(map.size, 0);
+
+  // Valid write strips radarUrl and radar from stored payload
+  assert.equal(writeNewsCache("admin:blog:Alice", feed, watch, { storage, now: NOW }), true);
+  assert.ok(!map.get(NEWS_CACHE_KEY).includes("radar.secret.example"));
+
+  // Same account reads within 24h
+  const hit = readNewsCache("admin:blog:Alice", { storage, now: NOW + NEWS_CACHE_TTL_MS - 1 });
+  assert.ok(hit);
+  assert.equal(hit.identityKey, "admin:blog:Alice");
+  assert.deepEqual(hit.feed.columns, feed.columns);
+  assert.deepEqual(hit.watch, watch);
+
+  // Different account MUST NOT read Alice's cache and immediately clears it
+  assert.equal(readNewsCache("viewer:blog:Bob", { storage, now: NOW + 1000 }), null);
+  assert.equal(map.has(NEWS_CACHE_KEY), false);
+
+  // Expired cache (> 24h) is rejected and cleared
+  writeNewsCache("viewer:blog:Bob", feed, watch, { storage, now: NOW });
+  assert.equal(readNewsCache("viewer:blog:Bob", { storage, now: NOW + NEWS_CACHE_TTL_MS }), null);
+  assert.equal(map.has(NEWS_CACHE_KEY), false);
+
+  // Logout / guest preview clear removes cache
+  writeNewsCache("viewer:blog:Bob", feed, watch, { storage, now: NOW });
+  clearNewsCache(storage);
+  assert.equal(readNewsCache("viewer:blog:Bob", { storage, now: NOW + 100 }), null);
+
+  // Corrupted JSON is rejected and cleared
+  for (const broken of ["{bad", "null", "[]", JSON.stringify({ v: 2 }), JSON.stringify({ v: 1, identityKey: "guest::" })]) {
+    assert.equal(parseNewsCache(broken, NOW), null);
+  }
+  map.set(NEWS_CACHE_KEY, "{corrupted");
+  assert.equal(readNewsCache("viewer:blog:Bob", { storage, now: NOW }), null);
+  assert.equal(map.has(NEWS_CACHE_KEY), false);
+
+  // Unavailable / throwing storage never throws
+  const brokenStorage = {
+    getItem() { throw new Error("SecurityError"); },
+    setItem() { throw new Error("QuotaExceededError"); },
+    removeItem() { throw new Error("SecurityError"); },
+  };
+  assert.equal(writeNewsCache("viewer:blog:Bob", feed, watch, { storage: brokenStorage, now: NOW }), false);
+  assert.equal(readNewsCache("viewer:blog:Bob", { storage: brokenStorage, now: NOW }), null);
+  assert.doesNotThrow(() => clearNewsCache(brokenStorage));
 });

@@ -5,47 +5,53 @@ import { useI18n, type Locale, type Translator } from "@/shared/i18n";
 import { Overlay } from "@/shared/ui/Overlay";
 import { useToast } from "@/shared/ui/Toast";
 import { fetchNewsList, fetchNewsRadar, fetchNewsSettings, saveNewsSettings } from "./api";
+import { buildCategoryLabelMap, resolveColumnLabel } from "./labels";
 import {
+  DEFAULT_NEWS_COLUMNS,
   DEFAULT_RADAR_GROUPS,
   KNOWN_BLOCK_CATEGORIES,
   NEW_BADGE_MS,
-  NEWS_SECTIONS,
+  belongsToColumn,
   buildRadarCategoryUrl,
+  countItemsForOption,
   findItemHits,
+  fineCategoryKey,
+  fineColumnKey,
   formatNewsDue,
   formatNewsWhen,
   isSameDay,
   normalizeNewsItems,
+  ownerColumnOf,
   parseTokenList,
   safeHttpUrl,
   type NormalizedNewsItem,
 } from "./model";
-import type { NewsRadarDirectory, NewsSectionKey, NewsSettings } from "./types";
+import type {
+  NewsCategoryOption,
+  NewsColumnKey,
+  NewsRadarDirectory,
+  NewsSettings,
+} from "./types";
 
-/** 跳动心形 SVG（与定稿 #i-beat 完全一致） */
-export function BeatHeartIcon({ className = "news-heart news-beat" }: { className?: string }) {
+/** 普通实心/空心红心 SVG（与定稿 #i-heart 一致，无常驻动画与波纹） */
+export function HeartIcon({ className = "news-heart" }: { className?: string }) {
   return (
-    <svg className={className} viewBox="0 0 32 26" aria-hidden="true">
-      <g className="waves" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
-        <path d="M2.6 13.4A12.5 12.5 0 0 1 5.6 2.4" />
-        <path d="M29.4 13.4A12.5 12.5 0 0 0 26.4 2.4" />
-      </g>
-      <path d="M16 25.6 6.9 16.3C4 13.3 4.2 8.6 7.2 6.1c2.8-2.3 6.8-1.8 8.8 1.3 2-3.1 6-3.6 8.8-1.3 3 2.5 3.2 7.2.3 10.2z" />
-      <path d="M9 10.6c.6-1.4 1.7-2.1 3-2" fill="none" stroke="#fff" strokeOpacity=".8" strokeWidth="1.9" strokeLinecap="round" />
+    <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M12 20.6 4.2 13C1.9 10.7 2 7 4.3 5a5.2 5.2 0 0 1 7.7.9A5.2 5.2 0 0 1 19.7 5c2.3 2 2.4 5.7.1 8z" />
     </svg>
   );
 }
 
-/** 命中词划线并在末尾绑定心跳（纯文本节点渲染，不解析 HTML） */
+/** 命中词划线并在末尾绑定实心红心（纯文本节点渲染，不解析 HTML） */
 function HighlightedText({
   text,
   hits,
-  markBeat = true,
+  markHeart = true,
   hitSrText,
 }: {
   text: string;
   hits: readonly string[];
-  markBeat?: boolean;
+  markHeart?: boolean;
   hitSrText?: string;
 }) {
   const tokens: Array<{ text: string; hit: boolean }> = [];
@@ -70,7 +76,7 @@ function HighlightedText({
     rest = rest.slice(at + word.length);
   }
 
-  if (!hits.length || !markBeat) {
+  if (!hits.length || !markHeart) {
     return (
       <>
         {tokens.map((tok, i) =>
@@ -94,13 +100,13 @@ function HighlightedText({
     tailNode = (
       <span className="news-tail">
         {last.hit ? <span className="news-hit">{lastChar}</span> : lastChar}
-        <BeatHeartIcon />
+        <HeartIcon />
       </span>
     );
   } else {
     tailNode = (
       <span className="news-tail">
-        <BeatHeartIcon />
+        <HeartIcon />
       </span>
     );
   }
@@ -114,10 +120,6 @@ function HighlightedText({
       {hitSrText && <span className="sr-only">{hitSrText}</span>}
     </>
   );
-}
-
-function sectionName(t: Translator, key: NewsSectionKey): string {
-  return t(`news.section.${key}`);
 }
 
 function ItemMetaRow({
@@ -155,31 +157,150 @@ function ItemMetaRow({
   );
 }
 
+export function NewsColumnPickerOverlay({
+  slotIndex,
+  columns,
+  categories,
+  items,
+  onSelect,
+  onReset,
+  onClose,
+}: {
+  slotIndex: number;
+  columns: readonly NewsColumnKey[];
+  categories: readonly NewsCategoryOption[];
+  items: readonly NormalizedNewsItem[];
+  onSelect: (slotIndex: number, targetKey: NewsColumnKey) => void;
+  onReset: () => void;
+  onClose: () => void;
+}) {
+  const { locale, t } = useI18n();
+  const categoryLabels = useMemo(() => buildCategoryLabelMap(categories), [categories]);
+
+  const counts = useMemo(() => {
+    const map = new Map<NewsColumnKey, number>();
+    for (const base of DEFAULT_NEWS_COLUMNS) {
+      map.set(base, countItemsForOption(items, base));
+    }
+    for (const cat of categories) {
+      const key = fineColumnKey(cat.key);
+      map.set(key, countItemsForOption(items, key));
+    }
+    return map;
+  }, [categories, items]);
+
+  const sortedFine = useMemo(() => {
+    return [...categories].sort((a, b) => {
+      const diff = (counts.get(fineColumnKey(b.key)) ?? 0) - (counts.get(fineColumnKey(a.key)) ?? 0);
+      return diff;
+    });
+  }, [categories, counts]);
+
+  const renderOption = (key: NewsColumnKey) => {
+    const label = resolveColumnLabel(key, categoryLabels, locale, t);
+    const usedIndex = columns.indexOf(key);
+    const count = counts.get(key) ?? 0;
+    const isCurrent = usedIndex === slotIndex;
+    const countLabel = count > 0 ? t("news.pickerCount", count) : t("news.pickerEmptyToday");
+    const statusText = isCurrent
+      ? `${t("news.pickerCurrentSlot")} · ${countLabel}`
+      : usedIndex >= 0
+        ? `${t("news.pickerInOtherSlot", usedIndex + 1)} · ${countLabel}`
+        : countLabel;
+
+    return (
+      <button
+        key={key}
+        type="button"
+        className="news-pick"
+        aria-pressed={isCurrent}
+        data-autofocus={isCurrent ? "" : undefined}
+        onClick={() => {
+          if (isCurrent) {
+            onClose();
+            return;
+          }
+          onSelect(slotIndex, key);
+          onClose();
+        }}
+      >
+        <b>{label}</b>
+        <span>{statusText}</span>
+      </button>
+    );
+  };
+
+  return (
+    <Overlay
+      className="news-overlay is-wide"
+      title={t("news.pickerTitle", slotIndex + 1)}
+      onClose={onClose}
+      footer={
+        <>
+          <span className="news-hint">{t("news.pickerFootHint")}</span>
+          <button
+            className="news-quiet"
+            type="button"
+            onClick={() => {
+              onReset();
+              onClose();
+            }}
+          >
+            {t("news.pickerReset")}
+          </button>
+        </>
+      }
+    >
+      <div className="news-radar-groups">
+        <section className="news-rg">
+          <h3>{t("news.pickerSectionsHeading")}</h3>
+          <div className="news-rg-list">{DEFAULT_NEWS_COLUMNS.map((key) => renderOption(key))}</div>
+        </section>
+
+        {sortedFine.length > 0 && (
+          <section className="news-rg">
+            <h3>{t("news.pickerCategoriesHeading")}</h3>
+            <div className="news-rg-list">
+              {sortedFine.map((cat) => renderOption(fineColumnKey(cat.key)))}
+            </div>
+          </section>
+        )}
+      </div>
+    </Overlay>
+  );
+}
+
 export function NewsReaderOverlay({
   item,
-  backSection,
+  backColumn,
+  columns,
+  categories,
   watchSet,
   arrivedIds,
   onClose,
-  onBackToSection,
+  onBackToColumn,
 }: {
   item: NormalizedNewsItem;
-  backSection: NewsSectionKey;
+  backColumn: NewsColumnKey;
+  columns: readonly NewsColumnKey[];
+  categories: readonly NewsCategoryOption[];
   watchSet: ReadonlySet<string>;
   arrivedIds: ReadonlySet<string>;
   onClose: () => void;
-  onBackToSection: (section: NewsSectionKey) => void;
+  onBackToColumn: (column: NewsColumnKey) => void;
 }) {
   const { locale, t } = useI18n();
+  const categoryLabels = useMemo(() => buildCategoryLabelMap(categories), [categories]);
   const hits = useMemo(() => findItemHits(item, watchSet), [item, watchSet]);
-  const secLabel = sectionName(t, item.section);
-  const backLabel = sectionName(t, backSection);
+  const homeCol = useMemo(() => ownerColumnOf(item, columns), [item, columns]);
+  const headLabel = resolveColumnLabel(homeCol, categoryLabels, locale, t);
+  const backLabel = resolveColumnLabel(backColumn, categoryLabels, locale, t);
   const hitSr = hits.length ? t("news.watchHitSr", hits.join(locale === "zh" ? "、" : ", ")) : undefined;
 
   return (
     <Overlay
       className="news-overlay"
-      title={secLabel}
+      title={headLabel}
       onClose={onClose}
       footer={
         <>
@@ -190,7 +311,7 @@ export function NewsReaderOverlay({
           ) : (
             <span />
           )}
-          <button className="news-quiet" type="button" onClick={() => onBackToSection(backSection)}>
+          <button className="news-quiet" type="button" onClick={() => onBackToColumn(backColumn)}>
             {t("news.backToSection", backLabel)}
           </button>
         </>
@@ -198,7 +319,7 @@ export function NewsReaderOverlay({
     >
       <div className="news-reader">
         <h2>
-          <HighlightedText text={item.text} hits={hits} markBeat hitSrText={hitSr} />
+          <HighlightedText text={item.text} hits={hits} markHeart hitSrText={hitSr} />
         </h2>
         <ItemMetaRow item={item} arrivedIds={arrivedIds} locale={locale} t={t} full />
         {item.note && <p className="news-note">{item.note}</p>}
@@ -209,44 +330,59 @@ export function NewsReaderOverlay({
 }
 
 export function NewsSectionOverlay({
-  section,
+  column,
+  columns,
+  categories,
   items,
   watchSet,
   readIds,
   arrivedIds,
   radarUrl,
   hasRadar,
-  onSwitchSection,
+  waitForColumnsSync,
+  onSwitchColumn,
   onOpenItem,
   onOpenRadar,
   onUnauthorized,
   onClose,
 }: {
-  section: NewsSectionKey;
+  column: NewsColumnKey;
+  columns: readonly NewsColumnKey[];
+  categories: readonly NewsCategoryOption[];
   items: readonly NormalizedNewsItem[];
   watchSet: ReadonlySet<string>;
   readIds: ReadonlySet<string>;
   arrivedIds: ReadonlySet<string>;
   radarUrl: string | null;
   hasRadar: boolean;
-  onSwitchSection: (sec: NewsSectionKey) => void;
-  onOpenItem: (item: NormalizedNewsItem, fromSection: NewsSectionKey) => void;
+  waitForColumnsSync: () => Promise<void>;
+  onSwitchColumn: (col: NewsColumnKey) => void;
+  onOpenItem: (item: NormalizedNewsItem, fromColumn: NewsColumnKey) => void;
   onOpenRadar: () => void;
   onUnauthorized: () => void;
   onClose: () => void;
 }) {
   const { locale, t } = useI18n();
-  const safeRadar = safeHttpUrl(radarUrl);
-  const radarAllHref = safeRadar ? buildRadarCategoryUrl(safeRadar) : null;
+  const categoryLabels = useMemo(() => buildCategoryLabelMap(categories), [categories]);
+  const safeRadar = hasRadar ? safeHttpUrl(radarUrl) : null;
+  const fineCat = fineCategoryKey(column);
+  const radarAllHref = safeRadar ? buildRadarCategoryUrl(safeRadar, fineCat ?? undefined) : null;
 
-  const bySection = useMemo(() => {
-    const map = new Map<NewsSectionKey, NormalizedNewsItem[]>();
-    for (const s of NEWS_SECTIONS) map.set(s.key, []);
-    for (const item of items) map.get(item.section)?.push(item);
+  const tabKeys = useMemo<NewsColumnKey[]>(() => {
+    const out = [...columns];
+    if (!out.includes(column)) out.push(column);
+    return out;
+  }, [columns, column]);
+
+  const byColumn = useMemo(() => {
+    const map = new Map<NewsColumnKey, NormalizedNewsItem[]>();
+    for (const key of tabKeys) {
+      map.set(key, items.filter((item) => belongsToColumn(item, key, columns)));
+    }
     return map;
-  }, [items]);
+  }, [items, columns, tabKeys]);
 
-  const initialList = bySection.get(section) ?? [];
+  const initialList = byColumn.get(column) ?? [];
   const [listItems, setListItems] = useState<NormalizedNewsItem[]>(initialList);
   const [totalCount, setTotalCount] = useState<number>(initialList.length);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
@@ -257,12 +393,14 @@ export function NewsSectionOverlay({
   const sentinelRef = useRef<HTMLDivElement>(null);
 
   const loadPage = useCallback(
-    async (targetSection: NewsSectionKey, before: string | null, append: boolean) => {
+    async (targetColumn: NewsColumnKey, before: string | null, append: boolean) => {
       const seq = ++reqSeqRef.current;
       setLoadingMore(true);
       setLoadError(null);
       try {
-        const res = await fetchNewsList(targetSection, before, 50);
+        await waitForColumnsSync();
+        if (seq !== reqSeqRef.current) return;
+        const res = await fetchNewsList(targetColumn, before, 50);
         if (seq !== reqSeqRef.current) return;
         const pageItems = normalizeNewsItems(res.items ?? []);
         setListItems((prev) => {
@@ -292,18 +430,18 @@ export function NewsSectionOverlay({
         if (seq === reqSeqRef.current) setLoadingMore(false);
       }
     },
-    [onClose, onUnauthorized],
+    [onClose, onUnauthorized, waitForColumnsSync],
   );
 
   useEffect(() => {
-    const fallback = bySection.get(section) ?? [];
+    const fallback = byColumn.get(column) ?? [];
     setListItems(fallback);
     setTotalCount(fallback.length);
     setNextCursor(null);
     setLoadError(null);
     setFetchedOnce(false);
-    void loadPage(section, null, false);
-  }, [section, bySection, loadPage]);
+    void loadPage(column, null, false);
+  }, [column, byColumn, loadPage]);
 
   useEffect(() => {
     const sentinel = sentinelRef.current;
@@ -312,16 +450,16 @@ export function NewsSectionOverlay({
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) {
-          void loadPage(section, nextCursor, true);
+          void loadPage(column, nextCursor, true);
         }
       },
       { root: scrollRoot, rootMargin: "200px 0px" },
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [section, nextCursor, loadingMore, loadError, loadPage]);
+  }, [column, nextCursor, loadingMore, loadError, loadPage]);
 
-  const secLabel = sectionName(t, section);
+  const colLabel = resolveColumnLabel(column, categoryLabels, locale, t);
   const now = Date.now();
 
   const grouped: Array<{ day: string; entries: NormalizedNewsItem[] }> = [];
@@ -339,10 +477,10 @@ export function NewsSectionOverlay({
   return (
     <Overlay
       className="news-overlay is-wide"
-      title={fetchedOnce ? t("news.sectionRecentTitle", secLabel, totalCount) : t("news.sectionAllTitle", secLabel, initialList.length)}
+      title={fetchedOnce ? t("news.sectionRecentTitle", colLabel, totalCount) : t("news.sectionAllTitle", colLabel, initialList.length)}
       onClose={onClose}
       footer={
-        radarAllHref || hasRadar ? (
+        hasRadar ? (
           <>
             {radarAllHref ? (
               <a className="news-go" href={radarAllHref} target="_blank" rel="noreferrer noopener">
@@ -351,28 +489,28 @@ export function NewsSectionOverlay({
             ) : (
               <span />
             )}
-            {hasRadar && (
-              <button className="news-quiet" type="button" onClick={onOpenRadar}>
-                {t("news.radarAllCategories")}
-              </button>
-            )}
+            <button className="news-quiet" type="button" onClick={onOpenRadar}>
+              {t("news.radarAllCategories")}
+            </button>
           </>
-        ) : undefined
+        ) : (
+          <span className="news-hint">{t("news.sectionEndHint")}</span>
+        )
       }
     >
       <div className="news-tabs" role="group" aria-label={t("news.switchSectionAria")}>
-        {NEWS_SECTIONS.map((sec) => {
-          const active = sec.key === section;
-          const count = bySection.get(sec.key)?.length ?? 0;
+        {tabKeys.map((tabKey) => {
+          const active = tabKey === column;
+          const count = byColumn.get(tabKey)?.length ?? 0;
           return (
             <button
-              key={sec.key}
+              key={tabKey}
               type="button"
               aria-pressed={active}
               data-autofocus={active ? "" : undefined}
-              onClick={() => onSwitchSection(sec.key)}
+              onClick={() => onSwitchColumn(tabKey)}
             >
-              {sectionName(t, sec.key)}
+              {resolveColumnLabel(tabKey, categoryLabels, locale, t)}
               <i>{count}</i>
             </button>
           );
@@ -389,7 +527,7 @@ export function NewsSectionOverlay({
                 key={group.day}
                 day={group.day}
                 entries={group.entries}
-                section={section}
+                column={column}
                 watchSet={watchSet}
                 readIds={readIds}
                 arrivedIds={arrivedIds}
@@ -409,7 +547,7 @@ export function NewsSectionOverlay({
                 <button
                   className="news-quiet"
                   type="button"
-                  onClick={() => void loadPage(section, nextCursor, Boolean(nextCursor))}
+                  onClick={() => void loadPage(column, nextCursor, Boolean(nextCursor))}
                 >
                   {t("common.retry")}
                 </button>
@@ -418,7 +556,7 @@ export function NewsSectionOverlay({
               <button
                 className="news-quiet"
                 type="button"
-                onClick={() => void loadPage(section, nextCursor, true)}
+                onClick={() => void loadPage(column, nextCursor, true)}
               >
                 {t("news.listLoadMore")}
               </button>
@@ -435,7 +573,7 @@ export function NewsSectionOverlay({
 function SectionDayGroup({
   day,
   entries,
-  section,
+  column,
   watchSet,
   readIds,
   arrivedIds,
@@ -445,13 +583,13 @@ function SectionDayGroup({
 }: {
   day: string;
   entries: readonly NormalizedNewsItem[];
-  section: NewsSectionKey;
+  column: NewsColumnKey;
   watchSet: ReadonlySet<string>;
   readIds: ReadonlySet<string>;
   arrivedIds: ReadonlySet<string>;
   locale: Locale;
   t: Translator;
-  onOpenItem: (item: NormalizedNewsItem, fromSection: NewsSectionKey) => void;
+  onOpenItem: (item: NormalizedNewsItem, fromColumn: NewsColumnKey) => void;
 }) {
   return (
     <>
@@ -470,15 +608,15 @@ function SectionDayGroup({
               onClick={(event) => {
                 if (item.safeUrl && (event.metaKey || event.ctrlKey || event.shiftKey)) return;
                 event.preventDefault();
-                onOpenItem(item, section);
+                onOpenItem(item, column);
               }}
             >
               <h3>
-                <HighlightedText text={item.text} hits={hits} markBeat hitSrText={hitSr} />
+                <HighlightedText text={item.text} hits={hits} markHeart hitSrText={hitSr} />
               </h3>
               {item.note && (
                 <p className="news-note">
-                  <HighlightedText text={item.note} hits={hits} markBeat={false} />
+                  <HighlightedText text={item.note} hits={hits} markHeart={false} />
                 </p>
               )}
               <ItemMetaRow item={item} arrivedIds={arrivedIds} locale={locale} t={t} full />

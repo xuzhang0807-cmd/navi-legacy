@@ -66,9 +66,13 @@ export function createV1Routes(config, auth, navigation, siteConfig, news) {
       } },
     }],
     [/^\/navigation$/, { GET: viewer(({ viewer }) => json(navigation.navigation(viewer))) }],
-    [/^\/news$/, { GET: member(() => json(news.daily())) }],
-    [/^\/news\/list$/, { GET: member(({ query }) => json(news.list(query))) }],
-    [/^\/news\/radar$/, { GET: member(async () => json(await news.radar())) }],
+    [/^\/news$/, { GET: member(({ viewer }) => json(news.daily(viewer))) }],
+    [/^\/news\/list$/, { GET: member(async ({ viewer, query }) => json(await news.list(viewer, query))) }],
+    [/^\/news\/radar$/, { GET: owner(async () => json(await news.radar())) }],
+    [/^\/news\/columns$/, {
+      GET: member(async ({ viewer }) => json(await news.columns(viewer))),
+      PUT: member(async ({ viewer, body }) => json(await news.columns(viewer, body)), true),
+    }],
     [/^\/news\/watch$/, {
       GET: member(({ viewer }) => json(news.watch(viewer))),
       PUT: member(({ viewer, body }) => json(news.watch(viewer, body)), true),

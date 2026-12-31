@@ -6,7 +6,18 @@ const projectRoot = fileURLToPath(new URL("./src", import.meta.url));
 
 export default defineConfig({
   root: projectRoot,
-  plugins: [react()],
+  plugins: [
+    react(),
+    {
+      name: "navi-demo-flag",
+      transformIndexHtml(html) {
+        return html.replace(
+          "/*__NAVI_DEMO_FLAG__*/",
+          process.env.VITE_DEMO_MODE === "true" ? "window.__NAVI_DEMO__ = true;" : "",
+        );
+      },
+    },
+  ],
   resolve: {
     alias: { "@": projectRoot },
   },

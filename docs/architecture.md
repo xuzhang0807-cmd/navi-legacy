@@ -181,26 +181,28 @@ frontend/                    Vite 构建产物（随提交入库，Docker 内会
 
 ### 4.5 资讯日报
 
-资讯接口均要求 `viewer` 或 `admin` 会话，访客返回 `401 UNAUTHENTICATED`。写操作沿用同源 JSON 校验。`NEWS_RADAR_URL` 未配置时，具有对应权限的请求返回 `503 NEWS_UNAVAILABLE`。
+资讯接口均要求 `viewer` 或 `admin` 会话，访客返回 `401 UNAUTHENTICATED`。其中雷达总览与规则修改仅限 `admin`（非 `admin` 返回 `403 FORBIDDEN`）。写操作沿用同源 JSON 校验。`NEWS_RADAR_URL` 未配置时，具有对应权限的请求返回 `503 NEWS_UNAVAILABLE`。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/v1/news` | 返回资讯、同步时间和焦点条目 |
-| GET | `/api/v1/news/list` | 从保留期内分页读取整栏资讯，返回 `{ items, next, total }` |
-| GET | `/api/v1/news/radar` | 返回 `{ total, updatedAt, groups: [{ key, label, categories: [{ key, label, count, url }] }] }` |
+| GET | `/api/v1/news` | 返回资讯、同步时间、当前账号六栏配置、可选细类与焦点条目 |
+| GET | `/api/v1/news/list` | 从保留期内分页读取整栏资讯（支持大栏与 `c-<细类>`），返回 `{ items, next, total }` |
+| GET | `/api/v1/news/radar` | 仅 `admin`，返回 `{ total, updatedAt, groups: [{ key, label, categories: [{ key, label, count, url }] }] }` |
+| GET / PUT | `/api/v1/news/columns` | 返回或整体替换当前账号的 6 栏配置 `{ columns }`，非法、重复或数量不对返回 `400 INVALID_NEWS_COLUMNS` |
 | GET / PUT | `/api/v1/news/watch` | 返回或整体替换当前账号的 `{ selected, custom }`，首次为空数组 |
 | GET | `/api/v1/news/settings` | 返回 `{ sources: [{ id, name, enabled }], minQuality, blockWords, blockCategories }` |
 | PUT | `/api/v1/news/settings` | 仅 `admin`，接收 `{ enabledSources, minQuality, blockWords, blockCategories }`，整体替换后返回更新后的设置 |
 
-`GET /api/v1/news` 的顶层为 `{ updatedAt, stale, nextSyncAt, radarUrl, focus, items }`。每个条目包含 `{ id, section, title, note, summary, source, url, publishedAt, firstSeenAt, dueAt, obtain, hasImage }`。`id` 与 `focus` 中的条目 ID 是雷达的数字 ID。`section` 可取 `free`、`deal`、`open`、`dev`、`x`、`news`。时间使用 ISO 8601，缺少成功同步或计划时间时相应字段为 `null`。超过 15 分钟未成功同步，或尚未成功同步时，`stale` 为 `true`，仍返回已缓存的近期资讯。`radarUrl` 来自 `NEWS_RADAR_PUBLIC_URL`，未配置时为 `null`。
+`GET /api/v1/news` 的顶层为 `{ updatedAt, stale, nextSyncAt, radarUrl?, columns, categories, focus, items }`。每个条目包含 `{ id, section, category, title, note, summary, source, url, publishedAt, firstSeenAt, dueAt, obtain, hasImage }`。`id` 与 `focus` 中的条目 ID 是雷达的数字 ID。`section` 可取 `free`、`deal`、`open`、`dev`、`x`、`news`，`category` 为规范化后的雷达类别键。时间使用 ISO 8601，缺少成功同步或计划时间时相应字段为 `null`。超过 15 分钟未成功同步，或尚未成功同步时，`stale` 为 `true`，仍返回已缓存的近期资讯。`radarUrl` 仅在 `admin` 会话下返回（来自 `NEWS_RADAR_PUBLIC_URL`，未配置时为 `null`），非 `admin` 会话响应中不包含 `radarUrl` 字段。
 
+- 自选六栏：`columns` 为当前账号的 6 个不重复栏位键（默认 `["free","deal","open","dev","x","news"]`），支持基础 6 栏与雷达更细类别 `c-<key>`。`categories` 来自雷达 `/api/taxonomy` 的 `{ key, label }` 列表，自动排除 `noise`、`other` 以及站长设置 `blockCategories` 中屏蔽的类别。账号未保存或已保存的细类失效时，按默认栏目补齐缺失槽位。当某个细类单独成栏时，其非 X 条目只归属该细类栏，不再重复出现在大栏中；X 条目仅归属 `x` 栏。自选六栏沿用与关注项一致的稳定账号键保存于 `news_columns` 表。
 - 日报返回最近 24 小时的条目，发布时间缺失时使用首次发现时间。先按雷达标识和标题相似度合并同一事件，优先保留质量较高的条目，同分通常保留较早的条目。同组有至少两个不同来源的同分福利报道时，优先用最早的福利报道代表原会落入 AI 开发或要闻的事件。按 `publishedAt` 倒序最多返回 600 条。`focus` 从返回条目中依次按同一事件的不同来源 ID 数量、质量分和发布时间选最多 5 条，每栏最多 2 条，返回的 ID 按发布时间倒序排列。
-- 整栏接口要求 `section`，栏目非法时返回 `400 INVALID_NEWS_SECTION`。`limit` 默认为 50，最多 100。续页将响应的 `next` 原样传给 `before`，`next: null` 表示到底。`total` 为最近 7 天本地已同步的该栏条数，排序及条目字段同日报。
-- 雷达总览按请求更新缓存，有效期为 5 分钟。更新时读取 `/api/taxonomy` 和 `/api/stats?since=<24 小时前>`。`updatedAt` 为总览最后成功取数时间。失败时返回上次成功结果，尚无缓存时返回 `503 NEWS_UNAVAILABLE`。分类链接由 `NEWS_RADAR_PUBLIC_URL` 加 `/?preset=all&category=<分类键>` 生成，未配置公开地址时为 `null`。
+- 整栏接口要求 `section`，可传基础 6 栏或当前允许的 `c-<细类>`，非法或已被屏蔽时返回 `400 INVALID_NEWS_SECTION`。`limit` 默认为 50，最多 100。续页将响应的 `next` 原样传给 `before`，`next: null` 表示到底。`total` 与分页均按当前账号六栏去重规则计算最近 7 天本地已同步条数（大栏排除已被该账号单列为细类栏的条目；X 条目只属 `x`），排序及条目字段同日报。
+- 雷达总览仅限 `admin` 调用，按请求更新缓存，有效期为 5 分钟。更新时读取 `/api/taxonomy` 和 `/api/stats?since=<24 小时前>`。`updatedAt` 为总览最后成功取数时间。失败时返回上次成功结果，尚无缓存时返回 `503 NEWS_UNAVAILABLE`。分类链接由 `NEWS_RADAR_PUBLIC_URL` 加 `/?preset=all&category=<分类键>` 生成，未配置公开地址时为 `null`。
 - `note` 取雷达的 `ai.reason`，缺省为空串。第三方文本按数据原样展示，外链仅允许 HTTP 或 HTTPS。`dueAt` 仅在福利或好价有未来 10 天内的截止时间时返回，其余为 `null`。
 - 关注列表各最多 20 项，每项去掉首尾空格后为 1–16 个字符，重复项只保留首次出现的位置。关注项使用博客签发方和稳定账号 ID 定位，紧急密码登录使用独立的账号范围。非法字段返回 `400 INVALID_NEWS_WATCH`。
 - 默认启用日报样例的 12 个来源及 `rss-x-*` 来源，过滤 `noise`、`trade`、`carpool` 和质量低于 4 的条目。X 条目跳过质量下限，过滤 `RT ` 开头的转发及不足 12 字的标题。站长保存设置后，日报和整栏按保存的规则筛选。`enabledSources` 为来源目录中的 ID 数组，`minQuality` 为 0–5 的整数，0 表示允许未评分条目。屏蔽词与分类为非空字符串数组，允许传空数组清空。屏蔽词匹配标题、理由与摘要，分类按全名匹配。非法字段返回 `400 INVALID_NEWS_SETTINGS`。
-- 后端启动后主动拉取雷达，每 5 分钟按上次同步起点回看 2 小时。首次同步和每小时对账的拉取窗口为最近 48 小时。完整拉取后按雷达 ID 事务更新条目，分页稳定时移除拉取窗口内已撤下的条目。失败保留上次成功结果。数据库保留近 7 天的数据供整栏读取，每天清理一次，退出时停止同步。资讯、关注和设置独立于导航备份接口。
+- 后端启动后主动拉取雷达，每 5 分钟按上次同步起点回看 2 小时。首次同步和每小时对账的拉取窗口为最近 48 小时，同时同步 `/api/taxonomy` 分类目录。完整拉取后按雷达 ID 事务更新条目，分页稳定时移除拉取窗口内已撤下的条目。失败保留上次成功结果。数据库保留近 7 天的数据供整栏读取，每天清理一次，退出时停止同步。资讯、关注、自选六栏和设置独立于导航备份接口。
 
 ## 5. 鉴权
 
