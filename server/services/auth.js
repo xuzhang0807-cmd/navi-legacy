@@ -12,11 +12,6 @@ const sessionHash = cookie => /^[A-Za-z0-9_-]{43}$/.test(cookie || '') ? sha256(
 
 export const guestViewer = Object.freeze({ role: 'guest', user: null });
 const unavailableViewer = Object.freeze({ ...guestViewer, blogUnavailable: true });
-const signedInViewer = (role, name, method, blogRole = null) => ({
-  role,
-  user: { name, method },
-  ...(blogRole ? { blogRole } : {}),
-});
 
 function passwordSessionFingerprint(config) {
   const key = hkdfSync('sha256', config.authSecret, '', 'navi:password-session:v1', 32);
@@ -28,11 +23,15 @@ function oauthKey(oauth) {
   return `${oauth.issuer}\0${oauth.internalOrigin}\0${oauth.clientId}\0${oauth.clientSecret}\0${oauth.resource}\0${oauth.redirectUri}`;
 }
 
-export function requireOwner(viewer, write) {
-  if (viewer.role === 'admin') return;
-  if (viewer.role === 'viewer') throw new HttpError(403, 'FORBIDDEN', '需要管理权限才能执行此操作');
+export function requireMember(viewer, write) {
+  if (viewer.role === 'viewer' || viewer.role === 'admin') return;
   if (write && viewer.blogUnavailable) throw new HttpError(503, 'BLOG_UNAVAILABLE', '博客暂时无法验证会话');
   throw new HttpError(401, 'UNAUTHENTICATED', '请先登录');
+}
+
+export function requireOwner(viewer, write) {
+  requireMember(viewer, write);
+  if (viewer.role !== 'admin') throw new HttpError(403, 'FORBIDDEN', '需要管理权限才能执行此操作');
 }
 
 export function createAuthService(config, store, now, request, pairing = null) {
@@ -42,6 +41,15 @@ export function createAuthService(config, store, now, request, pairing = null) {
   let nextCleanup = 0;
   let cachedOAuthKey = null;
   let cachedBlog = null;
+
+  function signedInViewer(role, name, method, blogRole = null, subject = null) {
+    return {
+      role,
+      user: { name, method },
+      accountKey: JSON.stringify(method === 'blog' ? [method, config.blogIssuer, subject] : [method, name]),
+      ...(blogRole ? { blogRole } : {}),
+    };
+  }
 
   function currentBlog() {
     const oauth = pairing ? pairing.oauthConfig() : config.oauth;
@@ -74,7 +82,7 @@ export function createAuthService(config, store, now, request, pairing = null) {
       verifiedAt: method === 'blog' ? time : null,
       passwordFingerprint: method === 'password' ? passwordFingerprint : null,
     }, sessionHash(previousCookie), time);
-    return { viewer: signedInViewer(role, name, method, blogRole), cookie, duration };
+    return { viewer: signedInViewer(role, name, method, blogRole, subject), cookie, duration };
   }
 
   async function recheck(session, activeBlog) {
@@ -107,7 +115,7 @@ export function createAuthService(config, store, now, request, pairing = null) {
         return guestViewer;
       }
       return store.confirm(hash, identity.name, identity.role, identity.blogRole, now())
-        ? signedInViewer(identity.role, identity.name, 'blog', identity.blogRole)
+        ? signedInViewer(identity.role, identity.name, 'blog', identity.blogRole, identity.subject)
         : guestViewer;
     } catch (error) {
       const failure = blogFailure(error);
@@ -176,7 +184,7 @@ export function createAuthService(config, store, now, request, pairing = null) {
       const activeBlog = currentBlog();
       if (!activeBlog) return guestViewer;
       if (time - session.verified_at < recheckInterval) {
-        return signedInViewer(session.role, session.user_name, 'blog', session.blog_role);
+        return signedInViewer(session.role, session.user_name, 'blog', session.blog_role, session.subject);
       }
       let pending = refreshes.get(hash);
       if (!pending) {

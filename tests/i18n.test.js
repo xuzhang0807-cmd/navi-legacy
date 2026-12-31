@@ -176,9 +176,14 @@ test("all three locale dictionaries have identical keys, matching arity, and no 
           key === "backup.importConfirm" ? ["backup.json", 2, 5, 1, "2026-12-28T00:00:00.000Z"]
             : key === "backup.importSuccess" ? [2, 5]
               : key === "nav.cardLinkAria" ? ["GitHub", "github.com"]
-                : typeof zhEntry(1) === "string" && /\d/.test(zhEntry(1)) && !zhEntry(1).includes("1") === false
-                  ? [1]
-                  : ["Sample"];
+                : key === "news.leadItemAria" ? [1, "Sample Headline"]
+                  : key === "news.stripHitsAria" ? ["Free", 3]
+                    : key === "news.mobileMoreAria" ? ["Free", 1, 12]
+                      : key === "news.sectionAllTitle" || key === "news.sectionRecentTitle" ? ["Free", 12]
+                        : key === "news.settingsSourcesCount" ? [10, 20]
+                          : typeof zhEntry(1) === "string" && /\d/.test(zhEntry(1)) && !zhEntry(1).includes("1") === false
+                            ? [1]
+                            : ["Sample"];
         rendered = entry(...sampleArgs);
         if (sampleArgs.length === 1 && typeof sampleArgs[0] === "number") {
           const plural = entry(3);
@@ -214,6 +219,7 @@ test("API error code mapping covers server codes and falls back safely without C
     "SITE_CONFIG_DESCRIPTION_TOO_LONG", "BACKGROUND_IMAGE_INVALID", "BACKGROUND_IMAGE_TOO_LARGE",
     "INVALID_THEME", "INVALID_OPACITY", "BACKUP_FORMAT_INVALID", "BACKUP_GROUP_MISSING",
     "BACKUP_SITE_MISSING", "SITE_CONFIG_NOT_LOADED",
+    "NEWS_UNAVAILABLE", "INVALID_NEWS_WATCH", "INVALID_NEWS_SETTINGS", "INVALID_NEWS_SECTION",
   ];
 
   for (const code of knownCodes) {

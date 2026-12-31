@@ -20,12 +20,14 @@ type OverlayProps = {
   dirty?: boolean;
   /** 表单提交；提供时整个面板是一个 <form> */
   onSubmit?: () => void;
+  /** 可选附加样式类，供业务弹层定制外观 */
+  className?: string;
 };
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /** 带焦点管理的弹层：打开时聚焦首个控件，Tab 不会跑出面板，Esc 和点击遮罩关闭；busy 时锁定，dirty 时先确认。 */
-export function Overlay({ variant = "dialog", size = "md", title, description, onClose, children, footer, busy = false, dirty = false, onSubmit }: OverlayProps) {
+export function Overlay({ variant = "dialog", size = "md", title, description, onClose, children, footer, busy = false, dirty = false, onSubmit, className }: OverlayProps) {
   const { t } = useI18n();
   const panelRef = useRef<HTMLDivElement & HTMLFormElement>(null);
   const titleId = useId();
@@ -103,7 +105,7 @@ export function Overlay({ variant = "dialog", size = "md", title, description, o
   );
 
   return (
-    <div className={`overlay is-${variant} is-${size}`} onMouseDown={(event) => { if (event.target === event.currentTarget) requestClose(); }}>
+    <div className={`overlay is-${variant} is-${size}${className ? ` ${className}` : ""}`} onMouseDown={(event) => { if (event.target === event.currentTarget) requestClose(); }}>
       {onSubmit ? (
         <form ref={panelRef} className="overlay-panel" role="dialog" aria-modal="true" aria-labelledby={titleId} noValidate
           onSubmit={(event) => { event.preventDefault(); if (!busy && !asking) onSubmit(); }}>

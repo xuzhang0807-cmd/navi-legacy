@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Outlet } from "react-router";
+import { Outlet, useMatch } from "react-router";
 import { Eye, LogOut } from "lucide-react";
 import { useSession } from "@/features/auth/SessionProvider";
 import { resolveActiveBackground, useBackgroundPreference } from "@/shared/config/backgrounds";
@@ -18,6 +18,7 @@ export function SiteLayout() {
   const { siteConfig, configKnown } = useSiteConfig();
   const { mode: localBgMode, opacity: localBgOpacity } = useBackgroundPreference();
   const [bgBroken, setBgBroken] = useState(false);
+  const onNews = Boolean(useMatch({ path: "/news", end: true }));
 
   const activeBg = resolveActiveBackground(
     localBgMode,
@@ -41,7 +42,7 @@ export function SiteLayout() {
   );
 
   return (
-    <div className={`site-shell${showBackground ? " has-bg" : ""}`}>
+    <div className={`site-shell${showBackground ? " has-bg" : ""}${onNews ? " is-news-page" : ""}`}>
       <div className="site-ambient" aria-hidden="true" />
       {showBackground && (
         <Wallpaper src={activeBg.src!} opacity={activeBg.opacity} onError={() => setBgBroken(true)} />
@@ -75,7 +76,7 @@ export function SiteLayout() {
       <main id="main" className="site-main">
         <Outlet />
       </main>
-      <SiteFooter />
+      {!onNews && <SiteFooter />}
     </div>
   );
 }

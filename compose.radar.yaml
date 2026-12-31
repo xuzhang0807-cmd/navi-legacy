@@ -1,0 +1,12 @@
+# Optional overlay: attach Navi to the radar's existing Docker network.
+# Enable in .env with COMPOSE_FILE=compose.yaml:compose.radar.yaml and
+# NEWS_RADAR_NETWORK=<network name of the radar container>.
+services:
+  navi:
+    networks:
+      radar-link: {}
+
+networks:
+  radar-link:
+    external: true
+    name: ${NEWS_RADAR_NETWORK:?Set NEWS_RADAR_NETWORK in .env}

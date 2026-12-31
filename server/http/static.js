@@ -2,7 +2,7 @@ import { readFile, realpath, stat } from 'node:fs/promises';
 import { extname, relative, resolve, sep } from 'node:path';
 import { HttpError } from './errors.js';
 
-export const pagePaths = ['/', '/navigation', '/search'];
+export const pagePaths = ['/', '/navigation', '/search', '/news'];
 
 const types = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',

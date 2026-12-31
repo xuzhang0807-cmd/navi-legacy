@@ -138,11 +138,14 @@ export async function navi(t, { env = {}, databasePath, ...options } = {}) {
   await writeFile(join(assets, 'index.html'), '<!doctype html><title>Navi test</title>');
   const settings = { ...authEnv, ...env };
   const filename = databasePath ?? join(directory, 'navi.sqlite');
-  const { server, database } = createNaviServer({
+  const { server, database, newsSync, stopNews } = createNaviServer({
     databasePath: filename, assetDirectory: assets, env: settings, ...options,
   });
   const transport = await serve(t, server);
-  t.after(() => database.close());
+  t.after(() => {
+    stopNews();
+    database.close();
+  });
   let session;
 
   async function api(path, { method = 'GET', body, headers = {}, authenticated = false, chunks } = {}) {
@@ -175,5 +178,5 @@ export async function navi(t, { env = {}, databasePath, ...options } = {}) {
   }
 
   const reopen = overrides => navi(t, { ...options, databasePath: filename, env: { ...settings, ...overrides } });
-  return { ...transport, api, login, reopen, database, directory, assets };
+  return { ...transport, api, login, reopen, database, directory, assets, newsSync };
 }

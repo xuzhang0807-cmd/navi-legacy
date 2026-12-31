@@ -190,6 +190,33 @@ html:has(.site-shell.has-bg) { background: #090d16; }
 
 .site-main { flex: 1; }
 
+/* 资讯日报页：一屏放下无整页滚动，页头与 1800px 报面宽度对齐 */
+html:has(.site-shell.is-news-page) {
+  overflow-y: auto;
+  scrollbar-gutter: auto;
+}
+.site-shell.is-news-page {
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+}
+.site-shell.is-news-page .site-header .site-container {
+  max-width: 1800px;
+}
+.site-shell.is-news-page .site-main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+@media (max-height: 520px) {
+  .site-shell.is-news-page {
+    height: auto;
+    min-height: 540px;
+    overflow: visible;
+  }
+}
+
 /* ---------- 页脚 ---------- */
 .site-footer {
   border-top: 1px solid var(--border); color: var(--muted); font-size: 12px;

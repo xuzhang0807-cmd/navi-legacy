@@ -59,11 +59,12 @@ test("a lifted card is solid: opaque background, and never dimmed by hovering a 
   for (const [selector] of dim) assert.match(selector, /:not\([^)]*\[data-launch\]/, selector);
 });
 
-test("no idle animation loops except the loading skeleton, and the wallpaper never animates filters", async () => {
+test("no idle animation loops except the loading skeleton and news heartbeat, and the wallpaper never animates filters", async () => {
+  const allowedInfinite = new Set([".nav-skeleton-card", ".news-beat", ".news-beat .waves"]);
   const files = (await readdir(src, { recursive: true })).filter((name) => name.endsWith(".css"));
   for (const file of files) {
     for (const [selector, body] of rules(await read(file))) {
-      if (/\binfinite\b/.test(body)) assert.equal(selector, ".nav-skeleton-card", `${file}: ${selector}`);
+      if (/\binfinite\b/.test(body)) assert.ok(allowedInfinite.has(selector), `${file}: ${selector}`);
     }
   }
   for (const [selector, body] of rules(await read("app/layout/layout.css"))) {

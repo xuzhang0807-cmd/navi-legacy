@@ -1,7 +1,9 @@
-import type { ReactNode } from "react";
+import { Suspense, lazy, type ReactNode } from "react";
 import { NavigationPage } from "@/pages/navigation/NavigationPage";
 import type { MessageKey } from "@/shared/i18n";
 import { RootRoute, SearchRedirect } from "./redirects";
+
+const NewsPage = lazy(() => import("@/pages/news/NewsPage"));
 
 /**
  * 页面路由表。新增模块：加一项，再在 src/pages/<名称>/ 写页面。
@@ -23,7 +25,7 @@ export const NAVIGATION_PATH = "/navigation";
 export const APP_ROUTES: AppRoute[] = [
   { path: "/", labelKey: "route.search", status: "live", inHeader: true, element: <RootRoute /> },
   { path: NAVIGATION_PATH, labelKey: "route.navigation", status: "live", inHeader: true, element: <NavigationPage /> },
-  { path: "/news", labelKey: "route.news", status: "planned", inHeader: true },
+  { path: "/news", labelKey: "route.news", status: "live", inHeader: true, element: <Suspense fallback={null}><NewsPage /></Suspense> },
   /** 旧的预留路径：跳到 / */
   { path: "/search", labelKey: "route.search", status: "live", inHeader: false, element: <SearchRedirect /> },
 ];

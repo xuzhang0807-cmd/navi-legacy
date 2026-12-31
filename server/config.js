@@ -30,6 +30,19 @@ function originSetting(value, key, httpsOnly = false) {
   return url.origin;
 }
 
+function optionalRadarUrl(value, key) {
+  const setting = value?.trim();
+  if (!setting) return null;
+  const url = URL.canParse(setting) ? new URL(setting) : null;
+  if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
+    throw new Error(`${key} must be an HTTP or HTTPS URL without credentials.`);
+  }
+  if (key === 'NEWS_RADAR_URL' && (url.search || url.hash)) {
+    throw new Error(`${key} must not contain a query or fragment.`);
+  }
+  return setting;
+}
+
 function proxyEntries(value) {
   return value.split(',').map(entry => {
     const [address, prefix, ...rest] = entry.trim().split('/');
@@ -166,6 +179,8 @@ export function readConfig(env = process.env) {
     port,
     databasePath: env.DATABASE_PATH || '.local-data/navi.sqlite',
     assetDirectory: env.ASSETS_DIRECTORY || 'frontend',
+    newsRadarUrl: optionalRadarUrl(env.NEWS_RADAR_URL, 'NEWS_RADAR_URL'),
+    newsRadarPublicUrl: optionalRadarUrl(env.NEWS_RADAR_PUBLIC_URL, 'NEWS_RADAR_PUBLIC_URL'),
     trustProxy,
     trustedProxies: trustProxy ? proxyEntries(env.TRUSTED_PROXY_CIDRS || defaultProxies) : [],
     authSecret,

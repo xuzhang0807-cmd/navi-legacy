@@ -1,11 +1,12 @@
 import { createNaviServer } from './app.js';
 
 function start() {
-  const { server, database, host, port } = createNaviServer();
+  const { server, database, host, port, newsSync, stopNews } = createNaviServer();
   let stopping = false;
   function stop() {
     if (stopping) return;
     stopping = true;
+    stopNews();
     server.close(() => database.close());
   }
   server.once('error', error => {
@@ -14,6 +15,7 @@ function start() {
     stop();
   });
   server.listen(port, host, () => {
+    newsSync?.start();
     const address = server.address();
     const boundHost = address.family === 'IPv6' ? `[${address.address}]` : address.address;
     console.log(`Navi listening on http://${boundHost}:${address.port}`);

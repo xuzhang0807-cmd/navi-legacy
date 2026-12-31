@@ -4,9 +4,18 @@
  */
 import type { Role, Session } from "@/features/auth/api";
 import type { NavGroup, NavSite, NavigationData } from "@/features/navigation/types";
+import type { NewsFeedResponse, NewsItem, NewsListResponse, NewsSectionKey, NewsSettings, NewsWatch } from "@/features/news/types";
 import { ApiError, type HttpMethod } from "@/shared/api/http";
 import { DEFAULT_SITE_CONFIG, SITE, type SiteConfig } from "@/shared/config/site";
 import { DEMO_FAVORITES, createDemoGroups } from "./data";
+import {
+  DEMO_NEWS_BASE_ISO,
+  DEMO_NEWS_FOCUS,
+  DEMO_NEWS_ITEMS,
+  DEMO_NEWS_RADAR,
+  DEMO_NEWS_RADAR_URL,
+  DEMO_NEWS_SOURCES,
+} from "./news-data";
 
 const state = {
   groups: createDemoGroups(),
@@ -14,6 +23,19 @@ const state = {
   siteConfig: { ...DEFAULT_SITE_CONFIG } as SiteConfig,
   session: null as { user: NonNullable<Session["user"]>; role: Exclude<Role, "guest">; blogRole?: "owner" | "member" } | null,
   nextId: 1000,
+  newsShift: Date.now() - Date.parse(DEMO_NEWS_BASE_ISO),
+  newsFetchCount: 0,
+  newsBatch: 0,
+  newsBatchTimes: new Map<number, number>(),
+  newsWatchByUser: {
+    KazeRush: { selected: ["福利", "羊毛"], custom: [] },
+  } as Record<string, NewsWatch>,
+  newsSettings: {
+    enabledSources: new Set(DEMO_NEWS_SOURCES.map((s) => s.id)),
+    minQuality: 3,
+    blockWords: [] as string[],
+    blockCategories: ["trade", "carpool"],
+  },
 };
 
 const methods = { blog: true, password: false };
@@ -28,9 +50,188 @@ function sessionBody(): Session {
     : { authenticated: false, role: "guest", user: null, loginMethods: methods, blogLogoutUrl: blogLogoutUrl() };
 }
 
-function requireAdmin() {
+function requireAuth() {
   if (!state.session) throw new ApiError(401, "UNAUTHENTICATED", "请先登录。");
-  if (state.session.role !== "admin") throw new ApiError(403, "FORBIDDEN", "需要管理权限才能执行此操作。");
+  return state.session;
+}
+
+function requireAdmin() {
+  const session = requireAuth();
+  if (session.role !== "admin") throw new ApiError(403, "FORBIDDEN", "需要管理权限才能执行此操作。");
+}
+
+function parseWatchInput(raw: unknown): NewsWatch {
+  if (!raw || typeof raw !== "object") throw new ApiError(400, "INVALID_NEWS_WATCH", "关注项格式无效。");
+  const obj = raw as Record<string, unknown>;
+  const clean = (val: unknown): string[] => {
+    if (!Array.isArray(val)) throw new ApiError(400, "INVALID_NEWS_WATCH", "关注项格式无效。");
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const item of val) {
+      if (typeof item !== "string") throw new ApiError(400, "INVALID_NEWS_WATCH", "关注项格式无效。");
+      const trimmed = item.trim();
+      const len = [...trimmed].length;
+      if (len < 1 || len > 16) throw new ApiError(400, "INVALID_NEWS_WATCH", "关注项长度无效。");
+      if (!seen.has(trimmed)) {
+        seen.add(trimmed);
+        out.push(trimmed);
+      }
+    }
+    if (out.length > 20) throw new ApiError(400, "INVALID_NEWS_WATCH", "关注项数量超出上限。");
+    return out;
+  };
+  return { selected: clean(obj.selected), custom: clean(obj.custom) };
+}
+
+function demoNewsFeed(): NewsFeedResponse {
+  const now = Date.now();
+  if (state.newsFetchCount > 0 && state.newsBatch < 3) {
+    state.newsBatch++;
+    state.newsBatchTimes.set(state.newsBatch, now);
+  }
+  state.newsFetchCount++;
+
+  const { enabledSources, minQuality, blockWords, blockCategories } = state.newsSettings;
+  const blockedCats = new Set(blockCategories.map((c) => c.toLowerCase()));
+  const loweredWords = blockWords.map((w) => w.toLowerCase()).filter(Boolean);
+  const batchRank = new Map<number, number>();
+
+  const items: NewsItem[] = [];
+  for (const record of DEMO_NEWS_ITEMS) {
+    if (record.batch > state.newsBatch) continue;
+    if (!enabledSources.has(record.sourceId)) continue;
+    if (record.section !== "x" && record.quality < minQuality) continue;
+    if (blockedCats.has(record.category.toLowerCase())) continue;
+    if (loweredWords.length) {
+      const hay = `${record.title} ${record.note} ${record.summary}`.toLowerCase();
+      if (loweredWords.some((w) => hay.includes(w))) continue;
+    }
+
+    let publishedMs: number;
+    if (record.batch > 0) {
+      const idx = batchRank.get(record.batch) ?? 0;
+      batchRank.set(record.batch, idx + 1);
+      publishedMs = (state.newsBatchTimes.get(record.batch) ?? now) - idx * 20_000;
+    } else {
+      publishedMs = Date.parse(record.publishedAt || DEMO_NEWS_BASE_ISO) + state.newsShift;
+    }
+    const iso = new Date(publishedMs).toISOString();
+    const dueAt = record.dueAt ? new Date(Date.parse(record.dueAt) + state.newsShift).toISOString() : null;
+    items.push({
+      id: record.id,
+      section: record.section,
+      title: record.title,
+      note: record.note,
+      summary: record.summary,
+      source: record.source,
+      url: record.url,
+      publishedAt: iso,
+      firstSeenAt: iso,
+      dueAt,
+      obtain: record.obtain,
+      hasImage: record.hasImage,
+    });
+  }
+
+  items.sort((a, b) => Date.parse(b.publishedAt || "") - Date.parse(a.publishedAt || ""));
+  const itemIds = new Set(items.map((i) => String(i.id)));
+  const focus = DEMO_NEWS_FOCUS.filter((id) => itemIds.has(String(id)));
+  return {
+    updatedAt: new Date(now).toISOString(),
+    stale: false,
+    nextSyncAt: new Date(now + 30_000).toISOString(),
+    radarUrl: DEMO_NEWS_RADAR_URL,
+    focus,
+    items,
+    radar: DEMO_NEWS_RADAR,
+  };
+}
+
+function demoNewsList(searchParams: URLSearchParams): NewsListResponse {
+  const validSections = new Set<NewsSectionKey>(["free", "deal", "open", "dev", "x", "news"]);
+  const section = searchParams.get("section") as NewsSectionKey | null;
+  if (!section || !validSections.has(section)) {
+    throw new ApiError(400, "INVALID_NEWS_SECTION", "资讯栏目无效。");
+  }
+  const rawLimit = searchParams.get("limit");
+  const limit = rawLimit ? Math.min(100, Math.max(1, Number(rawLimit) || 50)) : 50;
+  const before = searchParams.get("before");
+
+  const { enabledSources, minQuality, blockWords, blockCategories } = state.newsSettings;
+  const blockedCats = new Set(blockCategories.map((c) => c.toLowerCase()));
+  const loweredWords = blockWords.map((w) => w.toLowerCase()).filter(Boolean);
+  const now = Date.now();
+  const batchRank = new Map<number, number>();
+  const all: Array<{ item: NewsItem; publishedMs: number; numericId: number }> = [];
+
+  for (const record of DEMO_NEWS_ITEMS) {
+    if (record.section !== section) continue;
+    if (record.batch > state.newsBatch) continue;
+    if (!enabledSources.has(record.sourceId)) continue;
+    if (record.section !== "x" && record.quality < minQuality) continue;
+    if (blockedCats.has(record.category.toLowerCase())) continue;
+    if (loweredWords.length) {
+      const hay = `${record.title} ${record.note} ${record.summary}`.toLowerCase();
+      if (loweredWords.some((w) => hay.includes(w))) continue;
+    }
+    let publishedMs: number;
+    if (record.batch > 0) {
+      const idx = batchRank.get(record.batch) ?? 0;
+      batchRank.set(record.batch, idx + 1);
+      publishedMs = (state.newsBatchTimes.get(record.batch) ?? now) - idx * 20_000;
+    } else {
+      publishedMs = Date.parse(record.publishedAt || DEMO_NEWS_BASE_ISO) + state.newsShift;
+    }
+    const iso = new Date(publishedMs).toISOString();
+    const dueAt = record.dueAt ? new Date(Date.parse(record.dueAt) + state.newsShift).toISOString() : null;
+    all.push({
+      publishedMs,
+      numericId: typeof record.id === "number" ? record.id : 0,
+      item: {
+        id: record.id,
+        section: record.section,
+        title: record.title,
+        note: record.note,
+        summary: record.summary,
+        source: record.source,
+        url: record.url,
+        publishedAt: iso,
+        firstSeenAt: iso,
+        dueAt,
+        obtain: record.obtain,
+        hasImage: record.hasImage,
+      },
+    });
+  }
+
+  all.sort((a, b) => b.publishedMs - a.publishedMs || b.numericId - a.numericId);
+  let start = 0;
+  if (before) {
+    const [rawMs, rawId] = before.split(":");
+    const cursorMs = Number(rawMs);
+    const cursorId = Number(rawId);
+    const idx = all.findIndex(
+      (entry) => entry.publishedMs < cursorMs || (entry.publishedMs === cursorMs && entry.numericId < cursorId),
+    );
+    start = idx === -1 ? all.length : idx;
+  }
+  const page = all.slice(start, start + limit);
+  const last = page.at(-1);
+  const next = last && start + page.length < all.length ? `${last.publishedMs}:${last.numericId}` : null;
+  return {
+    items: page.map((entry) => entry.item),
+    next,
+    total: all.length,
+  };
+}
+
+function demoNewsSettings(): NewsSettings {
+  return {
+    sources: DEMO_NEWS_SOURCES.map((s) => ({ ...s, enabled: state.newsSettings.enabledSources.has(s.id) })),
+    minQuality: state.newsSettings.minQuality,
+    blockWords: [...state.newsSettings.blockWords],
+    blockCategories: [...state.newsSettings.blockCategories],
+  };
 }
 
 function navigation(): NavigationData {
@@ -68,8 +269,10 @@ const wait = () => new Promise((resolve) => setTimeout(resolve, 160));
 export async function handleDemoRequest(method: HttpMethod, path: string, body: unknown): Promise<unknown> {
   await wait();
   const input = (body ?? {}) as Record<string, unknown>;
-  const route = `${method} ${path.replace(/\/\d+/g, "/:id")}`;
-  const ids = [...path.matchAll(/\/(\d+)/g)].map((match) => Number(match[1]));
+  const parsedUrl = new URL(path, "http://demo.local");
+  const cleanPath = parsedUrl.pathname;
+  const route = `${method} ${cleanPath.replace(/\/\d+/g, "/:id")}`;
+  const ids = [...cleanPath.matchAll(/\/(\d+)/g)].map((match) => Number(match[1]));
 
   switch (route) {
     case "GET /session": return sessionBody();
@@ -84,10 +287,59 @@ export async function handleDemoRequest(method: HttpMethod, path: string, body: 
     case "POST /auth/logout": state.session = null; return undefined;
     case "GET /navigation": return navigation();
     case "GET /site-config": return { ...state.siteConfig };
+    case "GET /news": {
+      requireAuth();
+      return demoNewsFeed();
+    }
+    case "GET /news/list": {
+      requireAuth();
+      return demoNewsList(parsedUrl.searchParams);
+    }
+    case "GET /news/radar": {
+      requireAuth();
+      return {
+        total: DEMO_NEWS_RADAR.total,
+        updatedAt: new Date().toISOString(),
+        groups: DEMO_NEWS_RADAR.groups.map((group) => ({
+          key: group.label,
+          label: group.label,
+          categories: (group.cats ?? []).map((cat) => ({
+            key: cat.key,
+            label: cat.label,
+            count: cat.n ?? 0,
+            url: `${DEMO_NEWS_RADAR_URL}/?preset=all&category=${encodeURIComponent(cat.key)}`,
+          })),
+        })),
+      };
+    }
+    case "GET /news/watch": {
+      const session = requireAuth();
+      const saved = state.newsWatchByUser[session.user.name];
+      return saved ? { selected: [...saved.selected], custom: [...saved.custom] } : { selected: [], custom: [] };
+    }
+    case "PUT /news/watch": {
+      const session = requireAuth();
+      const parsed = parseWatchInput(body);
+      state.newsWatchByUser[session.user.name] = parsed;
+      return { selected: [...parsed.selected], custom: [...parsed.custom] };
+    }
   }
 
   requireAdmin();
   switch (route) {
+    case "GET /news/settings": return demoNewsSettings();
+    case "PUT /news/settings": {
+      if (!Array.isArray(input.enabledSources) || typeof input.minQuality !== "number" || !Number.isInteger(input.minQuality) || input.minQuality < 0 || input.minQuality > 5 || !Array.isArray(input.blockWords) || !Array.isArray(input.blockCategories)) {
+        throw new ApiError(400, "INVALID_NEWS_SETTINGS", "来源与筛选参数不合法。");
+      }
+      state.newsSettings = {
+        enabledSources: new Set(input.enabledSources.map((s) => String(s))),
+        minQuality: input.minQuality,
+        blockWords: input.blockWords.map((w) => String(w).trim()).filter(Boolean),
+        blockCategories: input.blockCategories.map((c) => String(c).trim()).filter(Boolean),
+      };
+      return demoNewsSettings();
+    }
     case "PATCH /site-config": {
       state.siteConfig = { ...state.siteConfig, ...(input as Partial<SiteConfig>) };
       return { ...state.siteConfig };

@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import { readConfig, resolveAuthSecret } from './config.js';
 import { openDatabase } from './db/index.js';
 import { createNavigationStore } from './db/navigation.js';
+import { createNewsStore } from './db/news.js';
 import { createPairingStore } from './db/pairing.js';
 import { createSessionStore } from './db/sessions.js';
 import { createSiteConfigStore } from './db/site-config.js';
@@ -16,6 +17,9 @@ import { createLegacyRoutes } from './routes/legacy/index.js';
 import { createV1Routes } from './routes/v1/index.js';
 import { createAuthService, guestViewer, recheckInterval } from './services/auth.js';
 import { createNavigationService } from './services/navigation.js';
+import { createRadarClient, createRadarOverview } from './services/news-radar.js';
+import { createNewsSync } from './services/news-sync.js';
+import { createNewsService } from './services/news.js';
 import { createPairingService } from './services/pairing.js';
 import { createSiteConfigService } from './services/site-config.js';
 
@@ -35,7 +39,8 @@ export function createNaviServer(options = {}) {
   const database = openDatabase(databasePath, { legacyOwner: config.username });
   const appManifest = readFileSync(new URL('./xublog-app.json', import.meta.url), 'utf8');
   const appId = JSON.parse(appManifest).id;
-  let navigation, pairing, auth, siteConfig, health;
+  let navigation, pairing, auth, siteConfig, news, health;
+  let newsSync = null, radar = null;
   try {
     const now = options.now ?? Date.now;
     const request = options.fetch ?? fetch;
@@ -49,12 +54,19 @@ export function createNaviServer(options = {}) {
     auth = createAuthService(config, createSessionStore(database), now, request, pairing);
     navigation = createNavigationService(createNavigationStore(database), now);
     siteConfig = createSiteConfigService(createSiteConfigStore(database), config);
+    const newsStore = createNewsStore(database);
+    if (config.newsRadarUrl) {
+      const readRadar = createRadarClient(config.newsRadarUrl, request, options.newsTimeoutMs);
+      newsSync = createNewsSync(newsStore, readRadar, now);
+      radar = createRadarOverview(newsStore, readRadar, config.newsRadarPublicUrl, now);
+    }
+    news = createNewsService(newsStore, newsSync, radar, config.newsRadarPublicUrl, now);
     health = database.prepare('SELECT 1');
   } catch (error) {
     database.close();
     throw error;
   }
-  const v1 = createV1Routes(config, auth, navigation, siteConfig);
+  const v1 = createV1Routes(config, auth, navigation, siteConfig, news);
   const legacy = createLegacyRoutes(auth, navigation);
   const blogNavigation = createBlogNavigationRoute(pairing, navigation);
   const pairingRoute = createPairingRoute(config, pairing);
@@ -118,5 +130,10 @@ export function createNaviServer(options = {}) {
   server.requestTimeout = 15000;
   server.headersTimeout = 10000;
   server.maxHeadersCount = 80;
-  return { server, database, host: config.host, port: config.port };
+  function stopNews() {
+    newsSync?.stop();
+    radar?.stop();
+  }
+  server.once('close', stopNews);
+  return { server, database, host: config.host, port: config.port, newsSync, stopNews };
 }

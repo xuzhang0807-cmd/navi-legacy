@@ -18,7 +18,7 @@
 src/                         前端（Vite root）
   main.tsx                   入口，只挂载 <App />
   app/                       应用骨架：Providers、路由表、站点外壳（页头、页脚）
-  pages/                     每个路由一个目录：search/、navigation/、not-found/；以后 news/
+  pages/                     每个路由一个目录：search/、navigation/、news/、not-found/
   features/                  按业务拆分：navigation/（卡片、分类、编辑器）、search/（引擎海报与搜索框）、auth/（会话、登录）
   shared/                    与业务无关的公共层
     api/                     fetch 封装、错误类型、演示模式适配
@@ -35,10 +35,9 @@ server/                      后端
   config.js                  环境变量解析与校验（缺失或不安全配置直接启动失败）
   http/                      请求读取、JSON 响应、错误、来源校验、安全头、静态文件与 SPA 回退
   routes/                    v1/、integrations/、legacy/，只做参数解析和权限声明
-  services/                  业务逻辑：navigation、auth（会话、密码登录、博客 OAuth）
+  services/                  业务逻辑：navigation、news、auth（会话、密码登录、博客 OAuth）
   db/                        SQLite 连接与版本化迁移
-    migrations/              后端 SQL 迁移
-migrations/                  SQLite 基线及既有迁移，两处迁移统一按编号执行一次
+migrations/                  SQLite 基线及后续迁移，按编号执行一次
 scripts/                     D1 快照导入、服务器打包
 tests/                       node --test 回归测试（后端为主，也覆盖 src/shared/lib 纯函数）
 frontend/                    Vite 构建产物（随提交入库，Docker 内会重新构建）
@@ -53,7 +52,7 @@ frontend/                    Vite 构建产物（随提交入库，Docker 内会
 
 ## 3. 前端路由
 
-使用 `react-router` 的浏览器路径路由。服务端对没有扩展名的未知路径返回 `index.html`，所以刷新任何子页面都不会 404。
+使用 `react-router` 的浏览器路径路由。服务端对已登记的页面返回 `index.html`，未知的无扩展名页面也返回 `index.html`，HTTP 状态为 404。
 
 | 路径 | 页面 | 状态 |
 |---|---|---|
@@ -61,7 +60,7 @@ frontend/                    Vite 构建产物（随提交入库，Docker 内会
 | `/navigation` | 导航目录（左侧目录与筛选 + 右侧分类卡片，编辑、排序、收藏都在这里） | 本期 |
 | `/search` | 保留参数和锚点跳到搜索，目录锚点直接跳到 `/navigation` | 兼容 |
 | `/#favorites`、`/#group-<id>` | 旧首页的目录锚点，跳到 `/navigation` 同一位置 | 兼容 |
-| `/news` | 资讯页 | 预留，页头显示「规划」标记，不可点击 |
+| `/news` | 资讯日报，登录后读取 | 本期 |
 | 其他 | 404 页面 | 本期 |
 
 新增模块时：在 `src/app/routes.tsx` 的路由表加一项（路径、页头标签、是否启用），在 `src/pages/<名称>/` 新建页面。`/api/`、`/healthz`、`/assets/` 是保留前缀，页面路由不得使用。
@@ -180,6 +179,29 @@ frontend/                    Vite 构建产物（随提交入库，Docker 内会
 
 旧版其余 `/api/*` 写接口、访客设备收藏、最近访问、访客城市问候已移除。
 
+### 4.5 资讯日报
+
+资讯接口均要求 `viewer` 或 `admin` 会话，访客返回 `401 UNAUTHENTICATED`。写操作沿用同源 JSON 校验。`NEWS_RADAR_URL` 未配置时，具有对应权限的请求返回 `503 NEWS_UNAVAILABLE`。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/v1/news` | 返回资讯、同步时间和焦点条目 |
+| GET | `/api/v1/news/list` | 从保留期内分页读取整栏资讯，返回 `{ items, next, total }` |
+| GET | `/api/v1/news/radar` | 返回 `{ total, updatedAt, groups: [{ key, label, categories: [{ key, label, count, url }] }] }` |
+| GET / PUT | `/api/v1/news/watch` | 返回或整体替换当前账号的 `{ selected, custom }`，首次为空数组 |
+| GET | `/api/v1/news/settings` | 返回 `{ sources: [{ id, name, enabled }], minQuality, blockWords, blockCategories }` |
+| PUT | `/api/v1/news/settings` | 仅 `admin`，接收 `{ enabledSources, minQuality, blockWords, blockCategories }`，整体替换后返回更新后的设置 |
+
+`GET /api/v1/news` 的顶层为 `{ updatedAt, stale, nextSyncAt, radarUrl, focus, items }`。每个条目包含 `{ id, section, title, note, summary, source, url, publishedAt, firstSeenAt, dueAt, obtain, hasImage }`。`id` 与 `focus` 中的条目 ID 是雷达的数字 ID。`section` 可取 `free`、`deal`、`open`、`dev`、`x`、`news`。时间使用 ISO 8601，缺少成功同步或计划时间时相应字段为 `null`。超过 15 分钟未成功同步，或尚未成功同步时，`stale` 为 `true`，仍返回已缓存的近期资讯。`radarUrl` 来自 `NEWS_RADAR_PUBLIC_URL`，未配置时为 `null`。
+
+- 日报返回最近 24 小时的条目，发布时间缺失时使用首次发现时间。先按雷达标识和标题相似度合并同一事件，优先保留质量较高的条目，同分通常保留较早的条目。同组有至少两个不同来源的同分福利报道时，优先用最早的福利报道代表原会落入 AI 开发或要闻的事件。按 `publishedAt` 倒序最多返回 600 条。`focus` 从返回条目中依次按同一事件的不同来源 ID 数量、质量分和发布时间选最多 5 条，每栏最多 2 条，返回的 ID 按发布时间倒序排列。
+- 整栏接口要求 `section`，栏目非法时返回 `400 INVALID_NEWS_SECTION`。`limit` 默认为 50，最多 100。续页将响应的 `next` 原样传给 `before`，`next: null` 表示到底。`total` 为最近 7 天本地已同步的该栏条数，排序及条目字段同日报。
+- 雷达总览按请求更新缓存，有效期为 5 分钟。更新时读取 `/api/taxonomy` 和 `/api/stats?since=<24 小时前>`。`updatedAt` 为总览最后成功取数时间。失败时返回上次成功结果，尚无缓存时返回 `503 NEWS_UNAVAILABLE`。分类链接由 `NEWS_RADAR_PUBLIC_URL` 加 `/?preset=all&category=<分类键>` 生成，未配置公开地址时为 `null`。
+- `note` 取雷达的 `ai.reason`，缺省为空串。第三方文本按数据原样展示，外链仅允许 HTTP 或 HTTPS。`dueAt` 仅在福利或好价有未来 10 天内的截止时间时返回，其余为 `null`。
+- 关注列表各最多 20 项，每项去掉首尾空格后为 1–16 个字符，重复项只保留首次出现的位置。关注项使用博客签发方和稳定账号 ID 定位，紧急密码登录使用独立的账号范围。非法字段返回 `400 INVALID_NEWS_WATCH`。
+- 默认启用日报样例的 12 个来源及 `rss-x-*` 来源，过滤 `noise`、`trade`、`carpool` 和质量低于 4 的条目。X 条目跳过质量下限，过滤 `RT ` 开头的转发及不足 12 字的标题。站长保存设置后，日报和整栏按保存的规则筛选。`enabledSources` 为来源目录中的 ID 数组，`minQuality` 为 0–5 的整数，0 表示允许未评分条目。屏蔽词与分类为非空字符串数组，允许传空数组清空。屏蔽词匹配标题、理由与摘要，分类按全名匹配。非法字段返回 `400 INVALID_NEWS_SETTINGS`。
+- 后端启动后主动拉取雷达，每 5 分钟按上次同步起点回看 2 小时。首次同步和每小时对账的拉取窗口为最近 48 小时。完整拉取后按雷达 ID 事务更新条目，分页稳定时移除拉取窗口内已撤下的条目。失败保留上次成功结果。数据库保留近 7 天的数据供整栏读取，每天清理一次，退出时停止同步。资讯、关注和设置独立于导航备份接口。
+
 ## 5. 鉴权
 
 ### 5.1 会话
@@ -279,6 +301,7 @@ navi 容器 ──navi-blog-link 网络──> http://xublog:3100        （OAut
 - 生产必填：`PUBLIC_ORIGIN`（HTTPS 来源）。`BLOG_OAUTH_ISSUER` 默认 `https://zxublog.com`；`AUTH_SECRET` 留空时首次启动自动生成 256 位随机密钥并持久化到数据目录 `.auth-secret`（`0600`，显式配置环境变量时优先使用环境变量）；`BLOG_NAVIGATION_TOKEN` 和 OAuth 客户端不再必填，可通过博客后台一键配对下发，手工填写时仍保留强度（≥32 字符）与互不相同校验。可选 `BLOG_OAUTH_INTERNAL_URL`（不设时用 `BLOG_OAUTH_ISSUER`）。
 - 前端部署在域名根路径 `/`，不使用子路径；静态资源 `/assets/*` 长缓存，`index.html` 不缓存。
 - 数据库卷 `/app/data`，迁移在启动时自动执行；升级前先备份卷。
+- 资讯日报可选。`NEWS_RADAR_URL` 指向从 Navi 容器可达的雷达 HTTP 或 HTTPS 内网地址，空值关闭同步。`NEWS_RADAR_PUBLIC_URL` 是页面提供给用户打开的雷达地址。共用 Docker 外部网络时可使用雷达的容器网络别名和容器监听端口。
 
 ## 8. 开发与检查
 

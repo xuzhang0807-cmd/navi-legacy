@@ -92,6 +92,11 @@ Navi 仅通过博客（Xublog）登录，前端不提供账号密码表单，凭
 
 默认后端不信任客户端转发头。部署时确认容器看到的反代地址（例如 `docker network inspect navi-blog-link` 的网关），设置 `TRUST_PROXY=true`、`TRUSTED_PROXY_CIDRS=<反代精确地址>/32`，由 Nginx 覆盖 `X-Real-IP`，确保登录限流按真实 IP 区分。不要填写整个不受控网段，也不要让公众绕过 Nginx 直连后端。
 
+### 资讯雷达配置
+
+- 设置 `NEWS_RADAR_URL` 为 Navi 可达的雷达内网地址，例如 `http://radar:<容器监听端口>`。留空时关闭资讯服务。`NEWS_RADAR_PUBLIC_URL` 可填浏览器能访问的雷达站点地址，用于页面原站和分类链接。
+- 雷达也在 Docker 中时，通过叠加文件 `compose.radar.yaml` 让 Navi 加入雷达所在的外部网络：在 `.env` 设置 `COMPOSE_FILE=compose.yaml:compose.radar.yaml` 和 `NEWS_RADAR_NETWORK=<雷达所在网络>`，网络需已存在。单独使用 `compose.yaml` 时不影响原有部署。加入后从 Navi 容器确认可只读访问 `/api/items`、`/api/sources`、`/api/taxonomy`、`/api/stats`，再登录 `/news` 查看同步时间和分类计数。
+
 ## 从 Cloudflare D1 迁移数据
 
 从 D1 切换时，使用完整 SQL 的只读导出保留两级可见范围、备注和全部旧表。旧 JSON 的可见范围可能缺失。

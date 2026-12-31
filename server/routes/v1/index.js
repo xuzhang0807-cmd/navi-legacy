@@ -2,7 +2,7 @@ import { HttpError } from '../../http/errors.js';
 import { BACKUP_IMPORT_BYTES, clientAddress, cookie, readJson } from '../../http/request.js';
 import { json, noContent, redirect, setCookie } from '../../http/response.js';
 import { loginErrorLocation, stateLifetime } from '../../services/blog-oauth.js';
-import { requireOwner } from '../../services/auth.js';
+import { requireMember, requireOwner } from '../../services/auth.js';
 import { positiveId } from '../../services/navigation-validation.js';
 
 const sessionCookie = 'navi_session';
@@ -19,10 +19,11 @@ function pathId(value) {
   return positiveId(/^[1-9]\d*$/.test(value) ? Number(value) : NaN);
 }
 
-export function createV1Routes(config, auth, navigation, siteConfig) {
+export function createV1Routes(config, auth, navigation, siteConfig, news) {
   const session = (response, value, duration) => setCookie(response, config, sessionCookie, value, duration);
   const flow = (response, value, duration) => setCookie(response, config, stateCookie, value, duration, callbackPath);
   const owner = (handle, body = false) => ({ access: 'owner', body, handle });
+  const member = (handle, body = false) => ({ access: 'member', body, handle });
   const viewer = handle => ({ access: 'viewer', handle });
   const routes = [
     [/^\/session$/, { GET: viewer(({ viewer }) => json(auth.describe(viewer))) }],
@@ -65,6 +66,17 @@ export function createV1Routes(config, auth, navigation, siteConfig) {
       } },
     }],
     [/^\/navigation$/, { GET: viewer(({ viewer }) => json(navigation.navigation(viewer))) }],
+    [/^\/news$/, { GET: member(() => json(news.daily())) }],
+    [/^\/news\/list$/, { GET: member(({ query }) => json(news.list(query))) }],
+    [/^\/news\/radar$/, { GET: member(async () => json(await news.radar())) }],
+    [/^\/news\/watch$/, {
+      GET: member(({ viewer }) => json(news.watch(viewer))),
+      PUT: member(({ viewer, body }) => json(news.watch(viewer, body)), true),
+    }],
+    [/^\/news\/settings$/, {
+      GET: member(() => json(news.settings())),
+      PUT: owner(({ body }) => json(news.settings(body)), true),
+    }],
     [/^\/groups$/, { POST: owner(({ body }) => json(navigation.createGroup(body), 201), true) }],
     [/^\/groups\/order$/, {
       PUT: owner(({ body }) => {
@@ -128,6 +140,7 @@ export function createV1Routes(config, auth, navigation, siteConfig) {
     const currentSession = cookie(request, sessionCookie);
     if (selected.access) context.viewer = await auth.viewer(currentSession);
     if (selected.access === 'owner') requireOwner(context.viewer, write);
+    if (selected.access === 'member') requireMember(context.viewer, write);
     const body = write ? await readJson(request, selected.body, selected.bodyLimit) : undefined;
     const segment = pattern.exec(path)[1];
     return selected.handle({ ...context, currentSession, body, id: segment === undefined ? undefined : pathId(segment) });
